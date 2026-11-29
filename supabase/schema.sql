@@ -85,6 +85,14 @@ begin
   end loop;
 end $$;
 
+-- Table permissions. Newer Supabase projects grant nothing by default, so say
+-- it outright: signed-in members may use the tables (the rules above decide
+-- what exactly), and visitors who are not signed in get nothing at all.
+grant usage on schema public to authenticated;
+grant select, insert, delete on public.photos, public.notes, public.strokes to authenticated;
+grant update on public.notes, public.strokes to authenticated;
+revoke all on public.photos, public.notes, public.strokes from anon;
+
 -- Any member may move, resize, tilt or bring forward ANY picture, but only
 -- those columns: captions, files and authors stay with whoever posted it.
 revoke update on public.photos from authenticated, anon;
