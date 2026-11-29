@@ -2,7 +2,9 @@
 // that keeps everything in this browser only.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, GROUP_EMAIL, PASSWORD_PREFIX } from './config.js';
 
-const SIGNED_URL_SECONDS = 60 * 60 * 6;
+// Links to the private files stop working after an hour; the board renews
+// them while it is open, so a copied link soon goes dead.
+const SIGNED_URL_SECONDS = 60 * 60;
 
 // Each phone keeps its own display name; everyone shares one group login.
 const NAME_KEY = 'pinboard-name';
@@ -75,6 +77,8 @@ class SupabaseBackend {
       ...p, url: byPath.get(p.path) || '', poster_url: (p.poster_path && byPath.get(p.poster_path)) || '',
     }));
   }
+
+  async renewUrls(photos) { return this.signUrls(photos); }
 
   // Everything on the board in one go.
   async loadBoard() {
@@ -265,6 +269,7 @@ class DemoBackend {
     };
   }
 
+  async renewUrls(photos) { return photos; }
   async getPhoto(id) { const p = this.db.photos.find(x => x.id === id); return p ? { ...p } : null; }
 
   async uploadPhoto(media, fields) {

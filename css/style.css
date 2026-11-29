@@ -299,7 +299,7 @@ svg path.ink { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .viewport[data-mode="draw"] .cbadge { pointer-events: none; }
 .comments-sheet { height: 80dvh; max-height: 80dvh; padding-bottom: calc(10px + var(--safe-bottom)); }
 .comments-head { display: flex; align-items: center; gap: 10px; }
-#comments-thumb { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: #e3edf3; flex: none; }
+#comments-thumb { pointer-events: none; width: 48px; height: 48px; object-fit: cover; border-radius: 6px; background: #e3edf3; flex: none; }
 #comments-thumb[src=""] { visibility: hidden; }
 .comments-title { flex: 1; min-width: 0; }
 #comments-caption { font-size: 24px; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -319,3 +319,6 @@ svg path.ink { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 }
 .comment-form .btn { border-radius: 22px; min-height: 46px; }
 #board-title::after { content: ' ✎'; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 16px; opacity: .45; }
+
+/* No "Save image" callout, dragging or selecting on pictures and clips */
+img, video { -webkit-touch-callout: none; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }

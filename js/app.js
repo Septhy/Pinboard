@@ -212,6 +212,10 @@ function makePhotoEl(p) {
   if (p.kind === 'video') {
     img = document.createElement('video');
     img.playsInline = true; img.loop = true; img.preload = 'metadata';
+    // No download button, picture-in-picture or casting.
+    img.setAttribute('controlslist', 'nodownload noplaybackrate noremoteplayback');
+    img.disablePictureInPicture = true; img.setAttribute('disablepictureinpicture', '');
+    img.disableRemotePlayback = true; img.setAttribute('disableremoteplayback', '');
     img.setAttribute('playsinline', '');
     if (p.poster_url) img.poster = p.poster_url;
     img.src = p.url;
@@ -1075,11 +1079,37 @@ async function loadBoard(first) {
   } catch (err) { toast(`Couldn’t load the board: ${err.message}`, 4000); }
 }
 
-// Links to private pictures expire, so refresh after a long time away.
+// Links to private pictures last an hour. Renew them quietly every so often,
+// and straight away when coming back to the board after a while.
+const RENEW_AFTER_MS = 40 * 60 * 1000;
+let renewing = false;
+async function renewLinks() {
+  if (renewing || !me() || $('screen-board').hidden || !S.photos.length) return;
+  renewing = true;
+  try {
+    const fresh = await api.renewUrls(S.photos.map(p => ({ ...p })));
+    const byId = new Map(fresh.map(p => [p.id, p]));
+    for (const p of S.photos) {
+      const f = byId.get(p.id);
+      if (f && f.url) { p.url = f.url; p.poster_url = f.poster_url; }
+    }
+    S.loadedAt = Date.now();
+    for (const p of S.photos) if (photoEls.has(p.id)) fillPhoto(p);
+  } catch { /* try again next time */ }
+  finally { renewing = false; }
+}
+setInterval(() => { if (Date.now() - S.loadedAt > RENEW_AFTER_MS) renewLinks(); }, 60 * 1000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && me() && !$('screen-board').hidden
-      && Date.now() - S.loadedAt > 4 * 60 * 60 * 1000) loadBoard(false);
+  if (document.visibilityState === 'visible' && Date.now() - S.loadedAt > RENEW_AFTER_MS) renewLinks();
 });
+
+// Make saving pictures and clips harder: no long-press or right-click menu on
+// them. (Screenshots can't be blocked by any website.)
+document.addEventListener('contextmenu', e => {
+  if (e.target.closest('input, textarea')) return;
+  if (e.target.closest('.viewport, .photo, img, video, #comments-thumb, .sheet')) e.preventDefault();
+});
+document.addEventListener('dragstart', e => { if (e.target.closest('img, video')) e.preventDefault(); });
 
 const busyIds = () => new Set(g && g.photo && g.type !== 'pending' ? [g.photo.id] : []);
 

@@ -21,6 +21,10 @@ A private, light-blue pinboard for a group of friends. Pin pictures and video cl
 
 Anyone in the group can move and resize any picture. The site only offers to edit or delete notes, lines, comments and pictures posted under your own name. Everyone shares one group login, so this rests on trust between friends rather than on the database.
 
+## Saving pictures and clips
+
+The board makes saving hard but can't make it impossible. Long-press and right-click "Save image" / "Download video", dragging, picture-in-picture and casting are turned off, and each file's private link stops working after an hour (the board renews links while it's open). Screenshots and screen recordings can't be blocked by any website, so only share the password with people you trust.
+
 ## Setup (about 10 minutes, once)
 
 ### 1. Supabase (the private storage)
