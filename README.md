@@ -17,6 +17,7 @@ A private, light-blue pinboard for a group of friends. Pin pictures and video cl
 | **Note** | Tap anywhere to stick a note: on a picture (it moves and resizes with the picture) or on the board. Drag your own notes to move them, even from one picture to another. Tap a note to read, edit or delete it. |
 | **Draw** | Draw with one finger, on a picture or on the board. Use two fingers to move around while drawing. ↶ undoes your last line. |
 | **Comments** | Every picture and clip has its own comment thread. Tap a post, then **💬** in the bar at the top, or tap the 💬 bubble under any post that already has comments. New comments show up for everyone straight away, and you can delete your own. |
+| **Rename the board** | Tap the board's name at the top left (or ⋮ → *Rename the board*). Everyone sees the new name straight away. |
 
 Anyone in the group can move and resize any picture. The site only offers to edit or delete notes, lines, comments and pictures posted under your own name. Everyone shares one group login, so this rests on trust between friends rather than on the database.
 

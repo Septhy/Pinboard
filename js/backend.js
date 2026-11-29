@@ -158,6 +158,21 @@ class SupabaseBackend {
     fail(error);
   }
 
+  async getTitle() {
+    const { data, error } = await this.sb.from('board_settings').select('title').eq('id', 1).maybeSingle();
+    return error || !data ? null : data.title;   // older boards without the table keep the default name
+  }
+
+  async setTitle(title) {
+    const { error } = await this.sb.from('board_settings')
+      .update({ title, updated_by: this._user.name, updated_at: new Date().toISOString() }).eq('id', 1)
+      .select('id').single();
+    if (error && /(board_settings|0 rows|JSON object)/.test(error.message)) {
+      throw new Error('Renaming needs the latest supabase/schema.sql. Run it once in the Supabase SQL Editor.');
+    }
+    fail(error);
+  }
+
   async addComment(photoId, body) {
     const { data, error } = await this.sb.from('comments')
       .insert({ photo_id: photoId, body, author_name: this._user.name }).select().single();
@@ -177,7 +192,7 @@ class SupabaseBackend {
   // onLive(message): quick position updates while someone is dragging.
   subscribe(onChange, onLive) {
     const db = this.sb.channel('board-db');
-    for (const table of ['photos', 'notes', 'strokes', 'comments']) {
+    for (const table of ['photos', 'notes', 'strokes', 'comments', 'board_settings']) {
       db.on('postgres_changes', { event: '*', schema: 'public', table },
         p => onChange(table, p.eventType, p.new, p.old));
     }
@@ -309,6 +324,12 @@ class DemoBackend {
     this.db.strokes.push(row); this._save(); this._emit('strokes', 'INSERT', row, null); return { ...row };
   }
   async deleteStroke(id) { this.db.strokes = this.db.strokes.filter(s => s.id !== id); this._save(); this._emit('strokes', 'DELETE', null, { id }); }
+
+  async getTitle() { return this.db.title || null; }
+  async setTitle(title) {
+    this.db.title = title; this._save();
+    this._emit('board_settings', 'UPDATE', { id: 1, title, updated_by: this.db.user.name }, null);
+  }
 
   async addComment(photoId, body) {
     const row = { id: this._id(), photo_id: photoId, body, author_id: this.db.user.id,

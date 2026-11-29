@@ -1022,7 +1022,46 @@ $('upload-form').addEventListener('submit', async e => {
 // ---------------------------------------------------------------------------
 // Loading and saved changes from friends
 
+function applyTitle(title) {
+  const t = (title || BOARD_TITLE).trim() || BOARD_TITLE;
+  $('board-title').textContent = t;
+  document.title = t;
+}
+
+async function loadTitle() {
+  try { applyTitle(await api.getTitle()); } catch { /* keep the current name */ }
+}
+
+let renameOpenedAt = 0;
+function openRename() {
+  $('menu').hidden = true;
+  $('rename-input').value = $('board-title').textContent;
+  $('rename-error').textContent = '';
+  $('rename-sheet').hidden = false;
+  renameOpenedAt = performance.now();
+  setTimeout(() => { $('rename-input').focus(); $('rename-input').select(); }, 50);
+}
+function closeRename() { $('rename-sheet').hidden = true; $('rename-input').blur(); }
+$('board-title').addEventListener('click', openRename);
+$('board-title').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openRename(); } });
+$('rename-board-btn').addEventListener('click', openRename);
+$('rename-cancel').addEventListener('click', closeRename);
+$('rename-sheet').addEventListener('click', e => {
+  if (e.target === $('rename-sheet') && performance.now() - renameOpenedAt > 450) closeRename();
+});
+$('rename-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const title = $('rename-input').value.trim().slice(0, 60);
+  if (!title) return;
+  const btn = $('rename-save');
+  busy(btn, true, 'Saving…');
+  try { await api.setTitle(title); applyTitle(title); closeRename(); toast('Board renamed.'); }
+  catch (err) { $('rename-error').textContent = err.message; }
+  finally { busy(btn, false); }
+});
+
 async function loadBoard(first) {
+  loadTitle();
   try {
     const d = await api.loadBoard();
     S.photos = d.photos; S.notes = d.notes; S.strokes = d.strokes; S.comments = d.comments || [];
@@ -1045,6 +1084,13 @@ document.addEventListener('visibilitychange', () => {
 const busyIds = () => new Set(g && g.photo && g.type !== 'pending' ? [g.photo.id] : []);
 
 async function onChange(table, type, row, old) {
+  if (table === 'board_settings') {
+    if (row && row.title && row.title !== $('board-title').textContent) {
+      applyTitle(row.title);
+      if (row.updated_by && row.updated_by !== (me() && me().name)) toast(`${row.updated_by} renamed the board.`);
+    }
+    return;
+  }
   if (table === 'photos') {
     if (type === 'DELETE') {
       S.photos = S.photos.filter(p => p.id !== old.id);
@@ -1091,6 +1137,7 @@ async function onChange(table, type, row, old) {
 async function boot() {
   document.title = BOARD_TITLE;
   for (const el of document.querySelectorAll('.board-title')) el.textContent = BOARD_TITLE;
+  $('board-title').textContent = BOARD_TITLE;
   try {
     api = await createBackend();
   } catch {

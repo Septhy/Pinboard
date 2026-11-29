@@ -63,13 +63,14 @@
     </div>
 
     <header class="float-top">
-      <h1 class="hand board-title title-pill" id="board-title">Pinboard</h1>
+      <h1 class="hand title-pill" id="board-title" role="button" tabindex="0" aria-label="Board name, tap to rename">Pinboard</h1>
       <button class="icon-btn" id="menu-btn" aria-label="Menu" aria-haspopup="true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
       </button>
     </header>
     <div class="menu" id="menu" hidden>
       <p class="muted small" id="menu-who"></p>
+      <button class="menu-item" id="rename-board-btn">Rename the board</button>
       <button class="menu-item" id="rename-btn">Change my name</button>
       <button class="menu-item" id="refresh-btn">Refresh</button>
       <button class="menu-item" id="signout-btn">Sign out</button>
@@ -150,6 +151,20 @@
         <button class="btn danger" type="button" id="note-delete" hidden>Delete</button>
         <button class="btn" type="button" id="note-cancel">Close</button>
         <button class="btn primary" type="submit" id="note-save">Pin note</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Rename the board --------------------------------------------------- -->
+  <div class="sheet-backdrop" id="rename-sheet" hidden>
+    <form class="sheet" id="rename-form">
+      <div class="sheet-handle"></div>
+      <label>Board name <input type="text" id="rename-input" maxlength="60" autocomplete="off" required></label>
+      <p class="small muted">Everyone sees the new name straight away.</p>
+      <p class="error" id="rename-error" role="alert"></p>
+      <div class="row">
+        <button class="btn" type="button" id="rename-cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="rename-save">Save</button>
       </div>
     </form>
   </div>

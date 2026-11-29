@@ -132,6 +132,23 @@ create policy "members upload own photos" on storage.objects for insert to authe
 create policy "owner deletes photo files" on storage.objects for delete to authenticated
   using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
 
+-- The board's name, shared by everyone (one row) -------------------------------
+create table if not exists public.board_settings (
+  id          int primary key default 1 check (id = 1),
+  title       text not null default 'Our Pinboard' check (char_length(title) between 1 and 60),
+  updated_by  text not null default '' check (char_length(updated_by) <= 40),
+  updated_at  timestamptz not null default now()
+);
+insert into public.board_settings (id) values (1) on conflict (id) do nothing;
+alter table public.board_settings enable row level security;
+drop policy if exists "members read settings" on public.board_settings;
+drop policy if exists "members rename board" on public.board_settings;
+create policy "members read settings" on public.board_settings for select to authenticated using (true);
+create policy "members rename board" on public.board_settings for update to authenticated using (true) with check (true);
+revoke all on public.board_settings from anon;
+grant select on public.board_settings to authenticated;
+grant update (title, updated_by, updated_at) on public.board_settings to authenticated;
+
 -- Live updates, so friends see changes without reloading ----------------------
 do $$
 begin
@@ -139,4 +156,5 @@ begin
   begin alter publication supabase_realtime add table public.notes;   exception when duplicate_object then null; end;
   begin alter publication supabase_realtime add table public.strokes; exception when duplicate_object then null; end;
   begin alter publication supabase_realtime add table public.comments; exception when duplicate_object then null; end;
+  begin alter publication supabase_realtime add table public.board_settings; exception when duplicate_object then null; end;
 end $$;

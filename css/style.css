@@ -186,7 +186,7 @@ svg path.ink { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 }
 .float-top > * { pointer-events: auto; }
 .title-pill {
-  margin: 0; font-size: 28px; line-height: 1; padding: 6px 16px 8px; border-radius: 22px;
+  margin: 0; font-size: 28px; line-height: 1; padding: 6px 16px 8px; border-radius: 22px; cursor: pointer;
   background: var(--bar); box-shadow: 0 2px 8px rgba(20,60,90,.2);
   max-width: calc(100vw - 100px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -318,3 +318,4 @@ svg path.ink { fill: none; stroke-linecap: round; stroke-linejoin: round; }
   max-height: 120px; background: #fff; line-height: 1.3;
 }
 .comment-form .btn { border-radius: 22px; min-height: 46px; }
+#board-title::after { content: ' ✎'; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 16px; opacity: .45; }
