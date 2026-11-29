@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#a8794a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Pinboard">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Pinboard</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Sign in ----------------------------------------------------------- -->
+  <section id="screen-login" class="screen card-screen" hidden>
+    <form class="paper" id="login-form" autocomplete="on">
+      <div class="pin"></div>
+      <h1 class="hand board-title">Pinboard</h1>
+      <p class="muted" id="login-blurb">Members only. Sign in with the email your invite came to.</p>
+      <p class="demo-banner" id="demo-banner" hidden>Demo mode: nothing is shared, it stays in this browser. Type any email to try it.</p>
+      <label>Email <input type="email" id="login-email" autocomplete="username" inputmode="email" required></label>
+      <label id="login-pw-row">Password <input type="password" id="login-password" autocomplete="current-password" required></label>
+      <p class="error" id="login-error" role="alert"></p>
+      <button class="btn primary" type="submit">Sign in</button>
+      <button class="btn link" type="button" id="forgot-btn">Forgot password?</button>
+    </form>
+  </section>
+
+  <!-- Choose a password (after an invite or reset link) ------------------- -->
+  <section id="screen-setpw" class="screen card-screen" hidden>
+    <form class="paper" id="setpw-form">
+      <div class="pin"></div>
+      <h1 class="hand">Welcome!</h1>
+      <p class="muted">Choose a password for this board.</p>
+      <label>New password <input type="password" id="setpw-input" autocomplete="new-password" minlength="8" required></label>
+      <p class="error" id="setpw-error" role="alert"></p>
+      <button class="btn primary" type="submit">Save password</button>
+    </form>
+  </section>
+
+  <!-- Choose a nickname --------------------------------------------------- -->
+  <section id="screen-name" class="screen card-screen" hidden>
+    <form class="paper" id="name-form">
+      <div class="pin"></div>
+      <h1 class="hand">What should friends call you?</h1>
+      <label>Your name <input type="text" id="name-input" maxlength="40" autocomplete="nickname" required></label>
+      <p class="error" id="name-error" role="alert"></p>
+      <button class="btn primary" type="submit">Continue</button>
+    </form>
+  </section>
+
+  <!-- The board ----------------------------------------------------------- -->
+  <section id="screen-board" class="screen" hidden>
+    <header class="topbar">
+      <h1 class="hand board-title" id="board-title">Pinboard</h1>
+      <button class="icon-btn" id="menu-btn" aria-label="Menu" aria-haspopup="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+      </button>
+    </header>
+    <div class="menu" id="menu" hidden>
+      <p class="muted small" id="menu-who"></p>
+      <button class="menu-item" id="rename-btn">Change my name</button>
+      <button class="menu-item" id="refresh-btn">Refresh</button>
+      <button class="menu-item" id="signout-btn">Sign out</button>
+    </div>
+    <main class="cork">
+      <div class="empty" id="empty" hidden>
+        <div class="paper note-yellow">
+          <div class="pin"></div>
+          <p class="hand big">Nothing pinned yet.</p>
+          <p class="hand">Tap the <b>+</b> to pin the first picture!</p>
+        </div>
+      </div>
+      <div class="grid" id="grid"></div>
+    </main>
+    <label class="fab" aria-label="Pin a picture">
+      <input type="file" id="file-input" accept="image/*" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+    </label>
+  </section>
+
+  <!-- New picture ----------------------------------------------------------->
+  <div class="sheet-backdrop" id="upload-sheet" hidden>
+    <form class="sheet" id="upload-form">
+      <div class="sheet-handle"></div>
+      <img id="upload-preview" alt="Picture to pin">
+      <label>Caption (optional) <input type="text" id="upload-caption" maxlength="200" placeholder="Say something about it"></label>
+      <p class="error" id="upload-error" role="alert"></p>
+      <div class="row">
+        <button class="btn" type="button" id="upload-cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="upload-go">Pin it</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Photo viewer ------------------------------------------------------- -->
+  <section id="viewer" class="viewer" hidden>
+    <header class="viewer-top">
+      <button class="icon-btn light" id="viewer-close" aria-label="Back to board">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>
+      </button>
+      <div class="viewer-title">
+        <div class="hand" id="viewer-caption"></div>
+        <div class="small" id="viewer-meta"></div>
+      </div>
+      <button class="icon-btn light" id="viewer-delete" aria-label="Delete this picture" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z"/></svg>
+      </button>
+    </header>
+    <div class="stage-wrap" id="stage-wrap">
+      <div class="stage" id="stage">
+        <img id="viewer-img" alt="" draggable="false">
+        <canvas id="ink"></canvas>
+        <div class="notes-layer" id="notes-layer"></div>
+      </div>
+    </div>
+    <div class="hint" id="hint" aria-live="polite"></div>
+    <div class="draw-tools" id="draw-tools" hidden>
+      <div class="swatches" id="swatches"></div>
+      <div class="sizes" id="sizes"></div>
+      <button class="tool-btn" id="undo-btn" aria-label="Undo my last line">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 8c-2.6 0-5 1-6.9 2.6L2 7v9h9l-3.6-3.6A8 8 0 0 1 20.1 16l2.4-.8A10.5 10.5 0 0 0 12.5 8z"/></svg>
+      </button>
+    </div>
+    <nav class="modes" role="tablist">
+      <button class="mode active" data-mode="look" role="tab" aria-selected="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 10-7-4-7-10-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/></svg>
+        <span>Look</span>
+      </button>
+      <button class="mode" data-mode="note" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v12l-6 6H4zm10 16 4-4h-4z"/></svg>
+        <span>Note</span>
+      </button>
+      <button class="mode" data-mode="draw" role="tab" aria-selected="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17.2 11-11 3.8 3.8-11 11H3zM15.4 4.8l1.8-1.8L21 6.8 19.2 8.6z"/></svg>
+        <span>Draw</span>
+      </button>
+    </nav>
+  </section>
+
+  <!-- Write / read a note ------------------------------------------------ -->
+  <div class="sheet-backdrop" id="note-sheet" hidden>
+    <form class="sheet" id="note-form">
+      <div class="sheet-handle"></div>
+      <p class="small muted" id="note-author"></p>
+      <textarea id="note-text" maxlength="500" rows="4" class="hand" placeholder="Write your note…"></textarea>
+      <div class="note-colors" id="note-colors"></div>
+      <div class="row">
+        <button class="btn danger" type="button" id="note-delete" hidden>Delete</button>
+        <button class="btn" type="button" id="note-cancel">Close</button>
+        <button class="btn primary" type="submit" id="note-save">Pin note</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
