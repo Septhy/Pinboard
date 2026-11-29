@@ -82,3 +82,4 @@ Then open <http://localhost:8000>.
 | `js/backend.js` | Talks to Supabase (or the local demo) |
 | `js/config.js` | Your Supabase URL and key |
 | `supabase/schema.sql` | Database, storage and privacy rules |
+| `tools/bump-version.sh` | Run before committing a change: gives the files a new version so phones never mix old and new copies |

@@ -9,6 +9,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pinboard">
   <meta name="robots" content="noindex, nofollow">
+  <!-- Bump with tools/bump-version.sh on every change, so phones never mix old and new files. -->
+  <meta name="app-version" content="20261129-200937">
   <title>Pinboard</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -16,7 +18,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=20261129-200937">
 </head>
 <body>
   <!-- Sign in ----------------------------------------------------------- -->
@@ -257,6 +259,34 @@
 
   <div class="toast" id="toast" role="status" hidden></div>
 
-  <script type="module" src="js/app.js"></script>
+  <!-- If the board can't start, say so instead of showing a blank screen. -->
+  <div id="boot-error" hidden style="position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:24px;background:#cfe8f7;font:16px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1f2a33;text-align:center">
+    <div style="background:#fff;padding:24px;border-radius:16px;max-width:340px;box-shadow:0 8px 24px rgba(0,0,0,.15)">
+      <p style="margin:0 0 8px;font-weight:700;font-size:18px">The board didn’t load</p>
+      <p style="margin:0 0 16px">It may have been updated while you were away. Reloading usually fixes it.</p>
+      <button type="button" onclick="location.replace(location.pathname + '?r=' + Date.now())" style="font:inherit;font-weight:700;color:#fff;background:#e0483b;border:0;border-radius:12px;padding:12px 22px">Reload</button>
+      <p id="boot-error-detail" style="margin:16px 0 0;font-size:12px;color:#5d6b77;word-break:break-word"></p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var errors = [];
+      function note(msg) { if (msg && errors.length < 3) errors.push(String(msg).slice(0, 200)); }
+      window.addEventListener('error', function (e) { note(e.message || (e.target && e.target.src && ('Could not load ' + e.target.src))); }, true);
+      window.addEventListener('unhandledrejection', function (e) { note(e.reason && (e.reason.message || e.reason)); });
+      setTimeout(function () {
+        if (window.__pinboardReloading) return;
+        var shown = document.querySelector('.screen:not([hidden])');
+        if (shown) return;
+        document.getElementById('boot-error-detail').textContent = errors.join(' · ');
+        document.getElementById('boot-error').hidden = false;
+      }, 8000);
+    })();
+  </script>
+  <script nomodule>
+    document.getElementById('boot-error').hidden = false;
+    document.getElementById('boot-error-detail').textContent = 'This browser is too old for the board. Please update your phone, or use Safari or Chrome.';
+  </script>
+  <script type="module" src="js/app.js?v=20261129-200937"></script>
 </body>
 </html>

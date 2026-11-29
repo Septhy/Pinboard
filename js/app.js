@@ -1,5 +1,21 @@
-import { createBackend } from './backend.js';
-import { BOARD_TITLE, PASSWORD_IS_NUMBER } from './config.js';
+import { createBackend } from './backend.js?v=20261129-200937';
+import { BOARD_TITLE, PASSWORD_IS_NUMBER } from './config.js?v=20261129-200937';
+
+// If the phone kept an older copy of the page while this code is newer (or
+// the other way round), load the page fresh instead of breaking.
+const VERSION = '20261129-200937';
+{
+  const meta = document.querySelector('meta[name="app-version"]');
+  const pageVersion = meta && meta.content;
+  let tried = null;
+  try { tried = sessionStorage.getItem('pinboard-reload'); } catch { /* fine */ }
+  if (pageVersion !== VERSION && tried !== VERSION) {
+    try { sessionStorage.setItem('pinboard-reload', VERSION); } catch { /* fine */ }
+    window.__pinboardReloading = true;
+    location.replace(`${location.pathname}?v=${VERSION}${location.hash}`);
+    throw new Error('Loading the latest version…');
+  }
+}
 
 const $ = id => document.getElementById(id);
 const SVG = 'http://www.w3.org/2000/svg';
@@ -979,7 +995,7 @@ function sizeCommentBox() {
 }
 $('comment-text').addEventListener('input', sizeCommentBox);
 $('comment-text').addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('comment-form').requestSubmit(); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); const f = $('comment-form'); if (f.requestSubmit) f.requestSubmit(); else f.dispatchEvent(new Event('submit', { cancelable: true })); }
 });
 
 $('comment-form').addEventListener('submit', async e => {
@@ -1466,7 +1482,7 @@ async function videoDate(file) {
     for (let i = 0; i + 16 < b.length; i++) {
       if (b[i] === 0x6d && b[i + 1] === 0x76 && b[i + 2] === 0x68 && b[i + 3] === 0x64) {   // "mvhd"
         const dv = new DataView(b.buffer, b.byteOffset + i + 4);
-        const secs = dv.getUint8(0) === 1 ? Number(dv.getBigUint64(4)) : dv.getUint32(4);
+        const secs = dv.getUint8(0) === 1 ? dv.getUint32(4) * 4294967296 + dv.getUint32(8) : dv.getUint32(4);
         const d = (secs - 2082844800) * 1000;
         if (d > ms('1990-01-01') && d < Date.now() + 86400000) return d;
         return null;

@@ -1,6 +1,6 @@
 // Data layer. Talks to Supabase when configured, otherwise runs a local demo
 // that keeps everything in this browser only.
-import { SUPABASE_URL, SUPABASE_ANON_KEY, GROUP_EMAIL, PASSWORD_PREFIX } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, GROUP_EMAIL, PASSWORD_PREFIX } from './config.js?v=20261129-200937';
 
 // Links to the private files stop working after an hour; the board renews
 // them while it is open, so a copied link soon goes dead.
