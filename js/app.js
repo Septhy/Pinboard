@@ -15,6 +15,8 @@ const MAX_VIDEO_MB = 50;                  // Supabase free plan: 50 MB per file
 let api;
 const S = {
   photos: [], notes: [], strokes: [], comments: [],
+  filter: null,            // { scale, from, to } in ms; null shows everything
+  tlScale: 'month', selectedStroke: null,
   view: { tx: 0, ty: 0, scale: 1 },
   mode: 'move', selected: null,
   inkColor: INK_COLORS[0], inkSize: INK_SIZES[1],
@@ -36,6 +38,9 @@ let toastTimer;
 function toast(msg, ms = 2600) {
   const t = $('toast');
   t.textContent = msg; t.hidden = false;
+  // Sit just above whatever is open at the bottom of the screen.
+  const bottom = document.querySelector('#screen-board:not([hidden]) .bottom');
+  t.style.bottom = bottom ? `${window.innerHeight - bottom.getBoundingClientRect().top + 10}px` : '';
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
@@ -71,6 +76,31 @@ function photoById(id) { return S.photos.find(p => p.id === id); }
 function commentCount(photoId) { return S.comments.filter(c => c.photo_id === photoId).length; }
 
 // ---------------------------------------------------------------------------
+// Dates. Every item has a date: its own taken_at, otherwise (for a note or
+// line on a picture) the picture's date, otherwise when it was posted.
+const ms = iso => new Date(iso).getTime();
+function photoDate(p) { return ms(p.taken_at || p.created_at || Date.now()); }
+function itemDate(x) {
+  if (x.taken_at) return ms(x.taken_at);
+  if (x.photo_id) { const p = photoById(x.photo_id); if (p) return photoDate(p); }
+  return ms(x.created_at || Date.now());
+}
+function inRange(d) { return !S.filter || (d >= S.filter.from && d < S.filter.to); }
+function photoActive(p) { return inRange(photoDate(p)); }
+function itemActive(x) { return inRange(itemDate(x)); }
+const fmtDate = d => new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+function toLocalInput(d) {
+  const t = new Date(d), pad = n => String(n).padStart(2, '0');
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:${pad(t.getMinutes())}`;
+}
+function fromLocalInput(v) { const t = new Date(v); return Number.isFinite(t.getTime()) ? t.toISOString() : null; }
+// New things made while looking at another time are dated inside that time.
+function dateForNewThing() {
+  if (!S.filter || inRange(Date.now())) return null;
+  return new Date(Math.min(S.filter.to - 1, S.filter.from + 12 * 3600 * 1000)).toISOString();
+}
+
+// ---------------------------------------------------------------------------
 // Geometry. Pictures are stored by centre (x, y), width w and tilt rot.
 // Things on a picture use u, v from 0 to 1 across its image.
 
@@ -91,7 +121,7 @@ function photoToWorld(p, u, v) {
   return { x: p.x + lx * Math.cos(a) - ly * Math.sin(a), y: p.y + lx * Math.sin(a) + ly * Math.cos(a) };
 }
 function photoAt(wx, wy) {
-  const sorted = [...S.photos].sort((a, b) => b.z - a.z);
+  const sorted = S.photos.filter(photoActive).sort((a, b) => b.z - a.z);
   for (const p of sorted) {
     const { u, v } = worldToPhoto(p, wx, wy);
     if (u >= 0 && u <= 1 && v >= 0 && v <= 1) return p;
@@ -130,19 +160,26 @@ function fitAll() {
   const r = vpRect();
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const add = (x, y) => { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };
+  const anyActive = !S.filter || S.photos.some(photoActive) || S.notes.some(n => !n.photo_id && itemActive(n))
+    || S.strokes.some(s => !s.photo_id && itemActive(s));
+  const want = x => !anyActive || (x.width ? photoActive(x) : itemActive(x));
   for (const p of S.photos) {
+    if (!want(p)) continue;
     const rad = Math.hypot(p.w, photoH(p)) * 0.6;
     add(p.x - rad, p.y - rad); add(p.x + rad, p.y + rad);
   }
-  for (const n of S.notes) if (!n.photo_id) { add(n.x - 110, n.y - 20); add(n.x + 110, n.y + 120); }
-  for (const s of S.strokes) if (!s.photo_id) for (const [x, y] of s.points) add(x, y);
+  for (const n of S.notes) if (!n.photo_id && want(n)) { add(n.x - 110, n.y - 20); add(n.x + 110, n.y + 120); }
+  for (const s of S.strokes) if (!s.photo_id && want(s)) for (const [x, y] of s.points) add(x, y);
   if (minX === Infinity) { S.view = { tx: r.width / 2, ty: r.height / 2, scale: 1 }; applyView(); return; }
+  // Fit into the clear space between the title bar and whatever is open at the bottom.
+  const top = 70, bottomBar = document.querySelector('.bottom');
+  const bottom = bottomBar ? bottomBar.getBoundingClientRect().top - r.top - 10 : r.height - 150;
   const bw = maxX - minX, bh = maxY - minY;
-  const scale = clamp(Math.min((r.width - 40) / bw, (r.height - 220) / bh), MIN_SCALE, 1.5);
+  const scale = clamp(Math.min((r.width - 40) / bw, (bottom - top - 20) / bh), MIN_SCALE, 1.5);
   S.view = {
     scale,
     tx: r.width / 2 - (minX + bw / 2) * scale,
-    ty: (r.height - 60) / 2 + 20 - (minY + bh / 2) * scale,
+    ty: (top + bottom) / 2 - (minY + bh / 2) * scale,
   };
   applyView();
 }
@@ -179,6 +216,18 @@ function pathData(points, toSvg) {
 function photoSvgPoint(p) { const k = 1000 * p.height / p.width; return pt => [r1(pt[0] * 1000), r1(pt[1] * k)]; }
 const boardSvgPoint = pt => pt;
 
+function strokeEls(s) {
+  const path = strokeEl(s);
+  if (!itemActive(s)) path.classList.add('faded');
+  if (S.selectedStroke && S.selectedStroke === s.id) path.classList.add('sel');
+  if (!s.id || !itemActive(s)) return [path];
+  const hit = document.createElementNS(SVG, 'path');
+  hit.setAttribute('class', 'hit');
+  hit.setAttribute('d', path.getAttribute('d'));
+  hit.dataset.stroke = s.id;
+  return [path, hit];
+}
+
 function strokeEl(s) {
   const p = s.photo_id ? photoById(s.photo_id) : null;
   const path = document.createElementNS(SVG, 'path');
@@ -198,6 +247,7 @@ function stickyEl(n) {
   el.style.setProperty('--tilt', `${hashTilt(n.id || n.body, 5)}deg`);
   el.setAttribute('role', 'button');
   el.setAttribute('aria-label', `Note from ${n.author_name || 'someone'}: ${n.body}`);
+  if (!itemActive(n)) el.classList.add('faded');
   if (n.photo_id) { el.style.left = `${n.x * 100}%`; el.style.top = `${n.y * 100}%`; }
   else { el.style.left = `${n.x}px`; el.style.top = `${n.y}px`; }
   return el;
@@ -272,11 +322,16 @@ function fillPhoto(p) {
     e.url = p.url;
   }
   e.svg.setAttribute('viewBox', `0 0 1000 ${1000 * p.height / p.width}`);
-  e.svg.replaceChildren(...S.strokes.filter(s => s.photo_id === p.id).map(strokeEl));
+  e.svg.replaceChildren(...S.strokes.filter(s => s.photo_id === p.id).flatMap(strokeEls));
   e.notes.replaceChildren(...S.notes.filter(n => n.photo_id === p.id).map(stickyEl));
   e.cap.textContent = p.caption || '';
   const sm = document.createElement('small');
-  sm.textContent = `${p.author_name || 'someone'} · ${timeAgo(p.created_at)}`;
+  sm.textContent = `${p.author_name || 'someone'} · ${p.taken_at ? fmtDate(photoDate(p)) : timeAgo(p.created_at)}`;
+  // Outside the chosen time: the picture fades behind; its own notes and
+  // lines fade with it unless they carry a date inside the time.
+  const active = photoActive(p);
+  e.root.classList.toggle('dim', !active);
+  for (const part of [e.frame, e.img, e.cap, e.ppin, e.root.querySelector('.play')]) if (part) part.classList.toggle('faded', !active);
   e.cap.append(sm);
   e.root.querySelectorAll('.cbadge').forEach(b => b.remove());
   const nComments = commentCount(p.id);
@@ -311,12 +366,19 @@ function renderSoon() {
 }
 
 function renderAll() {
-  const sorted = [...S.photos].sort((a, b) => a.z - b.z);
+  // Pictures outside the chosen time go to the back, behind the others.
+  const sorted = [...S.photos].sort((a, b) => (photoActive(a) - photoActive(b)) || (a.z - b.z));
   const keep = new Set(sorted.map(p => p.id));
   for (const [id, e] of photoEls) if (!keep.has(id)) { e.root.remove(); photoEls.delete(id); }
+  if (S.selected && !photoActive(photoById(S.selected) || {})) S.selected = null;
   sorted.forEach((p, i) => { fillPhoto(p); photoEls.get(p.id).root.style.zIndex = String(i + 1); });
-  $('board-ink').replaceChildren(...S.strokes.filter(s => !s.photo_id).map(strokeEl));
-  $('board-notes').replaceChildren(...S.notes.filter(n => !n.photo_id).map(stickyEl));
+  const boardStrokes = S.strokes.filter(s => !s.photo_id), boardNotes = S.notes.filter(n => !n.photo_id);
+  $('board-ink').replaceChildren(...boardStrokes.filter(itemActive).flatMap(strokeEls));
+  $('board-ink-faded').replaceChildren(...boardStrokes.filter(s => !itemActive(s)).flatMap(strokeEls));
+  $('board-notes').replaceChildren(...boardNotes.filter(itemActive).map(stickyEl));
+  $('board-notes-faded').replaceChildren(...boardNotes.filter(n => !itemActive(n)).map(stickyEl));
+  if (S.selectedStroke && !S.strokes.some(s => s.id === S.selectedStroke && itemActive(s))) S.selectedStroke = null;
+  renderTimeline();
   $('empty').hidden = S.photos.length + S.notes.length + S.strokes.length > 0;
   updateSelectionBar();
   updateUndo();
@@ -325,7 +387,15 @@ function renderAll() {
 // ---------------------------------------------------------------------------
 // Selecting a picture
 
+function selectStroke(id) {
+  S.selectedStroke = id;
+  if (id) S.selected = null;
+  renderAll();
+  showHint();
+}
+
 function select(id) {
+  if (S.selectedStroke) { S.selectedStroke = null; renderSoon(); }
   if (S.selected === id) return;
   const prev = S.selected;
   S.selected = id;
@@ -335,16 +405,40 @@ function select(id) {
 }
 
 function updateSelectionBar() {
+  const st = S.selectedStroke && S.strokes.find(s => s.id === S.selectedStroke);
+  if (st) {
+    $('photo-bar').hidden = false;
+    $('photo-bar-info').textContent = `Line by ${st.author_name || 'someone'}`;
+    $('photo-comments').hidden = true;
+    $('item-date').textContent = `📅 ${fmtDate(itemDate(st))}`;
+    $('item-date').hidden = !isMine(st);
+    $('photo-delete').hidden = !isMine(st);
+    return;
+  }
   const p = S.selected && photoById(S.selected);
   if (!p) { S.selected = null; $('photo-bar').hidden = true; return; }
   $('photo-bar').hidden = false;
   $('photo-bar-info').textContent = `${p.caption ? `“${p.caption}” · ` : ''}${p.author_name || 'someone'}`;
   $('photo-delete').hidden = !isMine(p);
+  $('photo-comments').hidden = false;
+  $('item-date').hidden = false;
+  $('item-date').textContent = `📅 ${fmtDate(photoDate(p))}`;
   const n = commentCount(p.id);
   $('photo-comments').textContent = n ? `💬 ${n}` : '💬 Comment';
 }
 
 $('photo-delete').addEventListener('click', async () => {
+  const st = S.selectedStroke && S.strokes.find(s => s.id === S.selectedStroke);
+  if (st) {
+    if (!confirm('Delete this line?')) return;
+    try {
+      await api.deleteStroke(st.id);
+      S.strokes = S.strokes.filter(s => s !== st);
+      S.selectedStroke = null;
+      renderAll();
+    } catch (err) { toast(err.message, 4000); }
+    return;
+  }
   const p = S.selected && photoById(S.selected);
   if (!p || !confirm('Delete this picture with its notes and drawings?')) return;
   try {
@@ -426,6 +520,7 @@ function startSingle(e) {
   const w = toWorld(e.clientX, e.clientY);
   if (S.mode === 'draw') { startStroke(e, w); return; }
   const badge = t.closest('.cbadge');
+  const hit = t.closest('path.hit');
   const handle = t.closest('.handle');
   const noteEl = t.closest('.sticky');
   const photoEl = t.closest('.photo');
@@ -436,6 +531,7 @@ function startSingle(e) {
     noteEl,
     photo: photoEl ? photoById(photoEl.dataset.id) : null,
     commentsFor: badge ? photoById(badge.dataset.photo) : null,
+    stroke: hit ? S.strokes.find(s => s.id === hit.dataset.stroke) : null,
   };
 }
 
@@ -568,6 +664,7 @@ function tap(gest, e) {
     else openNoteSheet(null, { photo_id: null, x: r1(gest.w.x), y: r1(gest.w.y) });
     return;
   }
+  if (S.mode === 'move' && gest.stroke) { selectStroke(gest.stroke.id); return; }
   if (S.mode === 'move') {
     select(gest.photo ? gest.photo.id : null);
     if (gest.photo && gest.photo.kind === 'video' && !gest.handle) toggleVideo(gest.photo);
@@ -625,9 +722,12 @@ async function finishStroke() {
   updateUndo();
   $('empty').hidden = true;
   const { photo_id, points, color, width } = local;
+  const taken_at = photo_id ? null : dateForNewThing();
+  if (taken_at) local.taken_at = taken_at;
   try {
-    const saved = await api.addStroke({ photo_id, points, color, width });
+    const saved = await api.addStroke({ photo_id, points, color, width, ...(taken_at ? { taken_at } : {}) });
     local.id = saved.id;
+    renderSoon();   // now it has an id, it can be tapped to select it
   } catch (err) {
     S.strokes = S.strokes.filter(x => x !== local);
     renderSoon();
@@ -684,10 +784,14 @@ const HINTS = {
   selected: 'Drag to move · drag a corner or pinch to resize · 💬 to comment',
   note: 'Tap anywhere to stick a note',
   draw: 'Draw with one finger · two fingers to move around',
+  line: 'Line selected · 📅 to change its date',
+  timeline: 'Pick a time · everything else fades behind',
 };
 let hintTimer;
 function showHint() {
-  const key = S.mode === 'move' && S.selected ? 'selected' : S.mode;
+  const key = !$('timeline').hidden ? 'timeline'
+    : S.mode === 'move' && S.selectedStroke ? 'line'
+    : S.mode === 'move' && S.selected ? 'selected' : S.mode;
   $('hint').textContent = HINTS[key];
   clearTimeout(hintTimer);
   hintTimer = setTimeout(() => { $('hint').textContent = ''; }, 5000);
@@ -702,7 +806,8 @@ function setMode(mode) {
     b.setAttribute('aria-pressed', String(on));
   }
   $('draw-tools').hidden = mode !== 'draw';
-  if (mode !== 'move') select(null);
+  if (mode !== 'move') { select(null); if (S.selectedStroke) { S.selectedStroke = null; renderSoon(); } }
+  if (mode === 'draw' && !$('timeline').hidden) { $('timeline').hidden = true; renderTimeline(); }
   showHint();
   updateUndo();
 }
@@ -744,6 +849,8 @@ function openNoteSheet(note, at) {
   $('note-author').textContent = note
     ? `${note.author_name || 'someone'} · ${timeAgo(note.created_at || new Date().toISOString())}`
     : (at.photo_id ? 'New note on this picture' : 'New note on the board');
+  $('note-date').hidden = !(note && mine && note.id);
+  if (note) $('note-date').textContent = `📅 ${fmtDate(itemDate(note))}`;
   pickNoteColor(note ? (note.color in NOTE_COLORS ? note.color : 'yellow') : noteColor);
   $('note-sheet').hidden = false;
   noteSheetOpenedAt = performance.now();
@@ -767,7 +874,8 @@ $('note-form').addEventListener('submit', async e => {
       await api.updateNote(n.id, { body, color: noteColor });
       n.body = body; n.color = noteColor;
     } else {
-      const saved = await api.addNote({ ...noteTarget.at, body, color: noteColor });
+      const taken_at = noteTarget.at.photo_id ? null : dateForNewThing();
+      const saved = await api.addNote({ ...noteTarget.at, body, color: noteColor, ...(taken_at ? { taken_at } : {}) });
       if (!S.notes.some(n => n.id === saved.id)) S.notes.push(saved);
     }
     renderAll();
@@ -902,6 +1010,303 @@ $('photo-comments').addEventListener('click', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Timeline: pick a time, and everything outside it fades behind
+
+const SCALES = ['day', 'week', 'month', 'year'];
+function periodStart(scale, d) {
+  const t = new Date(d);
+  t.setHours(0, 0, 0, 0);
+  if (scale === 'week') t.setDate(t.getDate() - ((t.getDay() + 6) % 7));   // weeks start on Monday
+  if (scale === 'month') t.setDate(1);
+  if (scale === 'year') { t.setMonth(0, 1); }
+  return t.getTime();
+}
+function periodAdd(scale, start, n) {
+  const t = new Date(start);
+  if (scale === 'day') t.setDate(t.getDate() + n);
+  if (scale === 'week') t.setDate(t.getDate() + 7 * n);
+  if (scale === 'month') t.setMonth(t.getMonth() + n);
+  if (scale === 'year') t.setFullYear(t.getFullYear() + n);
+  return t.getTime();
+}
+function periodLabel(scale, start) {
+  const t = new Date(start), end = new Date(periodAdd(scale, start, 1) - 1);
+  const L = (d, o) => d.toLocaleDateString(undefined, o);
+  if (scale === 'day') return [L(t, { weekday: 'short' }), L(t, { day: 'numeric', month: 'short' })];
+  if (scale === 'week') return [`${t.getDate()}–${end.getDate()}`, L(end, { month: 'short' })];
+  if (scale === 'month') return [L(t, { month: 'short' }), String(t.getFullYear())];
+  return [String(t.getFullYear()), ''];
+}
+function filterLabel(f) {
+  if (!f) return '';
+  const L = (d, o) => new Date(d).toLocaleDateString(undefined, o);
+  if (f.scale === 'day') return L(f.from, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  if (f.scale === 'week') return `Week of ${L(f.from, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  if (f.scale === 'month') return L(f.from, { month: 'long', year: 'numeric' });
+  if (f.scale === 'year') return String(new Date(f.from).getFullYear());
+  return `${fmtDate(f.from)} – ${fmtDate(f.to - 1)}`;
+}
+
+function allDates() {
+  return [...S.photos.map(photoDate), ...S.notes.map(itemDate), ...S.strokes.map(itemDate)];
+}
+
+function setFilter(f) {
+  S.filter = f;
+  S.selected = null; S.selectedStroke = null;
+  renderAll();
+  if (f) bringActiveIntoView();
+}
+
+// If nothing from the chosen time is on screen, move the board to show it.
+function bringActiveIntoView() {
+  const r = vpRect();
+  const top = r.top + 60, bottom = document.querySelector('.bottom').getBoundingClientRect().top;
+  const els = [
+    ...[...photoEls.entries()].filter(([id]) => photoActive(photoById(id) || {})).map(([, e]) => e.frame),
+    ...document.querySelectorAll('#board-notes .sticky, #board-ink path.ink'),
+  ];
+  if (!els.length) return;
+  const seen = els.some(el => { const b = el.getBoundingClientRect(); return b.bottom > top && b.top < bottom && b.right > r.left && b.left < r.right; });
+  if (!seen) fitAll();
+}
+
+function pickPeriod(scale, anyTimeInside) {
+  const from = periodStart(scale, anyTimeInside);
+  setFilter({ scale, from, to: periodAdd(scale, from, 1) });
+}
+
+function renderTimeline() {
+  const pill = $('filter-pill'), open = !$('timeline').hidden;
+  pill.hidden = !S.filter || open;
+  $('filter-label').textContent = `🕒 ${filterLabel(S.filter)}`;
+  $('tl-btn').setAttribute('aria-pressed', String(open || !!S.filter));
+  if (!open) return;
+  const scale = S.tlScale;
+  for (const b of $('tl-scales').children) b.setAttribute('aria-pressed', String(b.dataset.scale === scale));
+  $('tl-from').value = S.filter ? toLocalInput(S.filter.from).slice(0, 10) : '';
+  $('tl-to').value = S.filter ? toLocalInput(S.filter.to - 1).slice(0, 10) : '';
+
+  // One cell per period, from the earliest to the latest thing on the board.
+  const dates = allDates(), now = Date.now();
+  let lo = Math.min(now, ...dates), hi = Math.max(now, ...dates);
+  if (S.filter) { lo = Math.min(lo, S.filter.from); hi = Math.max(hi, S.filter.to - 1); }
+  let start = periodAdd(scale, periodStart(scale, lo), -1);
+  const last = periodAdd(scale, periodStart(scale, hi), 1);
+  const MAX = 800;
+  const centre = S.filter ? S.filter.from : now;
+  if ((last - start) / (periodAdd(scale, 0, 1) - periodAdd(scale, 0, 0) || 1) > MAX) {
+    start = periodAdd(scale, periodStart(scale, centre), -MAX / 2);
+  }
+  const counts = new Map(), posts = new Map();
+  const bump = (m, d) => { const k = periodStart(scale, d); m.set(k, (m.get(k) || 0) + 1); };
+  for (const d of dates) bump(counts, d);
+  for (const p of S.photos) bump(posts, photoDate(p));
+  const peak = Math.max(1, ...counts.values());
+  const strip = $('tl-strip');
+  const cells = [];
+  let selectedCell = null, nowCell = null;
+  for (let t = start, i = 0; t <= last && i < MAX + 4; t = periodAdd(scale, t, 1), i++) {
+    const c = counts.get(t) || 0, n = posts.get(t) || 0;
+    const b = document.createElement('button');
+    b.className = `tl-cell${c ? '' : ' empty'}`;
+    b.dataset.t = String(t);
+    const on = !!S.filter && S.filter.scale === scale && S.filter.from === t;
+    b.setAttribute('aria-pressed', String(on));
+    const [a, sub] = periodLabel(scale, t);
+    b.setAttribute('aria-label', `${a} ${sub}: ${n} post${n === 1 ? '' : 's'}`);
+    if (n) { const badge = document.createElement('span'); badge.className = 'n'; badge.textContent = String(n); b.append(badge); }
+    const bar = document.createElement('span'); bar.className = 'bar'; bar.style.height = `${c ? 4 + 18 * c / peak : 0}px`;
+    const lbl = document.createElement('span'); lbl.className = 'lbl'; lbl.textContent = a;
+    if (sub) { const sm = document.createElement('small'); sm.textContent = sub; lbl.append(sm); }
+    b.append(bar, lbl);
+    if (now >= t && now < periodAdd(scale, t, 1)) { b.classList.add('now'); nowCell = b; }
+    if (on) selectedCell = b;
+    b.addEventListener('click', () => {
+      if (on) setFilter(null); else pickPeriod(scale, t);
+    });
+    cells.push(b);
+  }
+  const keepScroll = strip.dataset.scale === scale && strip.dataset.start === String(start);
+  const x = strip.scrollLeft;
+  strip.replaceChildren(...cells);
+  strip.dataset.scale = scale; strip.dataset.start = String(start);
+  if (keepScroll) strip.scrollLeft = x;
+  else (selectedCell || nowCell || cells[cells.length - 1]).scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+
+function toggleTimeline(open = $('timeline').hidden) {
+  $('timeline').hidden = !open;
+  $('draw-tools').hidden = open || S.mode !== 'draw';
+  $('tl-strip').dataset.scale = '';
+  renderTimeline();
+  showHint();
+}
+$('tl-btn').addEventListener('click', () => toggleTimeline());
+$('filter-pill').addEventListener('click', e => {
+  if (e.target.closest('#filter-clear')) setFilter(null); else toggleTimeline(true);
+});
+$('tl-all').addEventListener('click', () => setFilter(null));
+$('tl-dates').addEventListener('click', () => {
+  const open = $('tl-range').hidden;
+  $('tl-range').hidden = !open;
+  $('tl-dates').setAttribute('aria-expanded', String(open));
+});
+for (const b of $('tl-scales').children) {
+  b.addEventListener('click', () => {
+    const scale = b.dataset.scale;
+    S.tlScale = scale;
+    // Zoom the timeline in or out around what you're looking at: when zooming
+    // in, land on the first period inside the current one that has posts.
+    if (S.filter) {
+      const f = S.filter;
+      const inside = allDates().filter(d => d >= f.from && d < f.to).sort((a, b) => a - b)[0];
+      pickPeriod(scale, inside ?? f.from + Math.min((f.to - f.from) / 2, 12 * 3600 * 1000));
+    } else renderTimeline();
+  });
+}
+function stepFilter(dir) {
+  if (!S.filter) { pickPeriod(S.tlScale, Date.now()); return; }
+  const f = S.filter;
+  if (f.scale === 'custom') { const len = f.to - f.from; setFilter({ ...f, from: f.from + dir * len, to: f.to + dir * len }); }
+  else pickPeriod(f.scale, periodAdd(f.scale, f.from, dir));
+}
+$('tl-prev').addEventListener('click', () => stepFilter(-1));
+$('tl-next').addEventListener('click', () => stepFilter(1));
+function applyRange(changed) {
+  const a = $('tl-from').value, b = $('tl-to').value;
+  if (!a && !b) return;
+  let from = new Date(`${a || b}T00:00`).getTime();
+  let to = new Date(`${b || a}T00:00`).getTime();
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return;
+  // Keep the range the right way round: move the other end to meet the one you changed.
+  if (to < from) { if (changed === 'to') from = to; else to = from; }
+  setFilter({ scale: 'custom', from, to: periodAdd('day', to, 1) });
+}
+$('tl-from').addEventListener('change', () => applyRange('from'));
+$('tl-to').addEventListener('change', () => applyRange('to'));
+
+// ---------------------------------------------------------------------------
+// Changing the date of a picture, note or line
+
+let dateTarget = null;   // { kind: 'photo' | 'note' | 'stroke', item }
+let dateOpenedAt = 0;
+function openDateSheet(kind, item) {
+  dateTarget = { kind, item };
+  const attached = kind !== 'photo' && item.photo_id;
+  $('date-what').textContent = { photo: item.kind === 'video' ? 'Date of this video' : 'Date of this picture', note: 'Date of this note', stroke: 'Date of this line' }[kind];
+  $('date-input').value = toLocalInput(kind === 'photo' ? photoDate(item) : itemDate(item));
+  $('date-hint').textContent = kind === 'photo'
+    ? 'Notes and lines on it follow this date, unless they have their own.'
+    : attached ? 'Leave it to follow the picture, or give it its own date.' : '';
+  $('date-reset').textContent = attached ? 'Follow the picture' : 'Use the posting date';
+  $('date-reset').hidden = !item.taken_at;
+  $('date-error').textContent = '';
+  $('date-sheet').hidden = false;
+  dateOpenedAt = performance.now();
+}
+function closeDateSheet() { $('date-sheet').hidden = true; dateTarget = null; }
+async function saveDate(taken_at) {
+  if (!dateTarget) return;
+  const { kind, item } = dateTarget, before = item.taken_at || null;
+  item.taken_at = taken_at;
+  try {
+    if (kind === 'photo') await api.updatePhoto(item.id, { taken_at });
+    else if (kind === 'note') await api.updateNote(item.id, { taken_at });
+    else await api.updateStroke(item.id, { taken_at });
+    closeDateSheet();
+    renderAll();
+    if (kind === 'note' && !$('note-sheet').hidden) $('note-date').textContent = `📅 ${fmtDate(itemDate(item))}`;
+    const d = kind === 'photo' ? photoDate(item) : itemDate(item);
+    if (!inRange(d)) toast(`Dated ${fmtDate(d)}: outside the time you're viewing.`, 3500);
+  } catch (err) { item.taken_at = before; $('date-error').textContent = err.message; }
+}
+$('date-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const iso = fromLocalInput($('date-input').value);
+  if (!iso) { $('date-error').textContent = 'Pick a date.'; return; }
+  saveDate(iso);
+});
+$('date-reset').addEventListener('click', () => saveDate(null));
+$('date-cancel').addEventListener('click', closeDateSheet);
+$('date-sheet').addEventListener('click', e => {
+  if (e.target === $('date-sheet') && performance.now() - dateOpenedAt > 450) closeDateSheet();
+});
+$('item-date').addEventListener('click', () => {
+  const st = S.selectedStroke && S.strokes.find(s => s.id === S.selectedStroke);
+  if (st) { openDateSheet('stroke', st); return; }
+  const p = S.selected && photoById(S.selected);
+  if (p) openDateSheet('photo', p);
+});
+$('note-date').addEventListener('click', () => {
+  if (noteTarget && noteTarget.note) openDateSheet('note', noteTarget.note);
+});
+
+// ---------------------------------------------------------------------------
+// When was it taken? Read the date from the photo (EXIF) or video (mvhd).
+
+async function photoTakenDate(file) {
+  try {
+    const v = new DataView(await file.slice(0, 512 * 1024).arrayBuffer());
+    if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return null;          // JPEG only
+    let off = 2;
+    while (off + 10 < v.byteLength) {
+      const marker = v.getUint16(off), size = v.getUint16(off + 2);
+      if (marker === 0xFFDA) break;
+      if (marker === 0xFFE1 && v.getUint32(off + 4) === 0x45786966) {        // "Exif"
+        const tiff = off + 10, le = v.getUint16(tiff) === 0x4949;
+        const u16 = o => v.getUint16(tiff + o, le), u32 = o => v.getUint32(tiff + o, le);
+        const tags = (ifd, want) => {
+          const out = {}, n = u16(ifd);
+          for (let i = 0; i < n; i++) {
+            const e = ifd + 2 + i * 12, tag = u16(e);
+            if (want.includes(tag)) out[tag] = { count: u32(e + 4), val: u32(e + 8) };
+          }
+          return out;
+        };
+        const text = t => {
+          let str = '';
+          for (let i = 0; i < Math.min(t.count, 20); i++) str += String.fromCharCode(v.getUint8(tiff + t.val + i));
+          return str;
+        };
+        const ifd0 = tags(u32(4), [0x8769, 0x0132]);
+        let raw = null;
+        if (ifd0[0x8769]) { const ex = tags(ifd0[0x8769].val, [0x9003, 0x9004]); const t = ex[0x9003] || ex[0x9004]; if (t) raw = text(t); }
+        if (!raw && ifd0[0x0132]) raw = text(ifd0[0x0132]);
+        const m = raw && raw.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2})/);
+        if (!m) return null;
+        const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime();
+        return d > ms('1990-01-01') && d < Date.now() + 86400000 ? d : null;
+      }
+      off += 2 + size;
+    }
+  } catch { /* no date */ }
+  return null;
+}
+
+async function videoDate(file) {
+  // MP4 / MOV files keep a creation time (seconds since 1904) in the "mvhd" box,
+  // usually near the start or the end of the file.
+  const scan = async (from, to) => {
+    const b = new Uint8Array(await file.slice(from, to).arrayBuffer());
+    for (let i = 0; i + 16 < b.length; i++) {
+      if (b[i] === 0x6d && b[i + 1] === 0x76 && b[i + 2] === 0x68 && b[i + 3] === 0x64) {   // "mvhd"
+        const dv = new DataView(b.buffer, b.byteOffset + i + 4);
+        const secs = dv.getUint8(0) === 1 ? Number(dv.getBigUint64(4)) : dv.getUint32(4);
+        const d = (secs - 2082844800) * 1000;
+        if (d > ms('1990-01-01') && d < Date.now() + 86400000) return d;
+        return null;
+      }
+    }
+    return null;
+  };
+  try {
+    const CHUNK = 4 * 1024 * 1024;
+    return (await scan(0, CHUNK)) || (file.size > CHUNK ? await scan(Math.max(0, file.size - CHUNK), file.size) : null);
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------------------
 // Pinning a new picture
 
 let pending = null;   // { media, width, height, previewUrl }
@@ -919,6 +1324,12 @@ $('file-input').addEventListener('change', async e => {
     if (isVideo) $('upload-video').src = pending.previewUrl; else $('upload-preview').src = pending.previewUrl;
     $('upload-caption').value = '';
     $('upload-error').textContent = '';
+    const found = await (isVideo ? videoDate(file) : photoTakenDate(file));
+    pending.detected = !!found;
+    $('upload-date').value = toLocalInput(found || dateForNewThing() || Date.now());
+    $('upload-date-hint').textContent = found
+      ? `Date taken, read from the ${isVideo ? 'video' : 'photo'}. Change it if it's wrong.`
+      : 'No date found in the file, so it uses now. Change it if you like.';
     $('upload-sheet').hidden = false;
   } catch (err) { toast(err.message, 4500); }
 });
@@ -1011,6 +1422,7 @@ $('upload-form').addEventListener('submit', async e => {
       caption: $('upload-caption').value.trim(), width: pending.width, height: pending.height,
       x: r1(c.x + jitter()), y: r1(c.y + jitter()), w: r1(clamp(w, MIN_W, MAX_W)),
       rot: r1((Math.random() - 0.5) * 8),
+      taken_at: fromLocalInput($('upload-date').value),
     });
     if (!photoById(row.id)) S.photos.push(row);
     closeUpload();
@@ -1018,7 +1430,7 @@ $('upload-form').addEventListener('submit', async e => {
     S.selected = row.id;
     renderAll();
     showHint();
-    toast('Pinned!');
+    toast(photoActive(row) ? 'Pinned!' : `Pinned, dated ${fmtDate(photoDate(row))}: outside the time you're viewing.`, 3500);
   } catch (err) { $('upload-error').textContent = err.message; }
   finally { busy(btn, false); }
 });
@@ -1150,7 +1562,9 @@ async function onChange(table, type, row, old) {
     else if (!S.comments.some(c => c.id === row.id)) S.comments.push(row);
     if (commentsFor) renderComments();
   } else if (table === 'strokes') {
+    const known = row && S.strokes.find(s => s.id === row.id);
     if (type === 'DELETE') S.strokes = S.strokes.filter(s => s.id !== old.id);
+    else if (known) Object.assign(known, row);
     else if (!S.strokes.some(s => s.id === row.id)) {
       // our own new line may still be waiting for its id; don't draw it twice
       const mine = S.strokes.find(s => !s.id && s.author_name === row.author_name

@@ -62,6 +62,12 @@ create table if not exists public.strokes (
 -- (for boards set up before lines carried a name)
 alter table public.strokes add column if not exists author_name text not null default '';
 
+-- Dates for the timeline. Empty means "when it was posted" (created_at);
+-- notes and lines on a picture with no date of their own follow the picture.
+alter table public.photos  add column if not exists taken_at timestamptz;
+alter table public.notes   add column if not exists taken_at timestamptz;
+alter table public.strokes add column if not exists taken_at timestamptz;
+
 -- Comments: a conversation under each picture or clip ------------------------
 create table if not exists public.comments (
   id          uuid primary key default gen_random_uuid(),
@@ -105,10 +111,10 @@ grant select, insert, delete on public.photos, public.notes, public.strokes, pub
 grant update on public.notes, public.strokes to authenticated;
 revoke all on public.photos, public.notes, public.strokes, public.comments from anon;
 
--- Any member may move, resize, tilt or bring forward ANY picture, but only
--- those columns: captions, files and authors stay with whoever posted it.
+-- Any member may move, resize, tilt, bring forward or re-date ANY picture, but
+-- only those columns: captions, files and authors stay with whoever posted it.
 revoke update on public.photos from authenticated, anon;
-grant update (x, y, w, rot, z) on public.photos to authenticated;
+grant update (x, y, w, rot, z, taken_at) on public.photos to authenticated;
 drop policy if exists "owner edits" on public.photos;
 drop policy if exists "members arrange photos" on public.photos;
 create policy "members arrange photos" on public.photos for update to authenticated

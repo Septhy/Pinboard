@@ -26,7 +26,24 @@ function cleanUser(u) {
   return { id: u.id, name: localName() };
 }
 
-function fail(error) { if (error) throw new Error(error.message); }
+function fail(error) {
+  if (!error) return;
+  if (/schema cache|does not exist/i.test(error.message)) {
+    throw new Error('This needs the latest supabase/schema.sql. Run it once in the Supabase SQL Editor.');
+  }
+  throw new Error(error.message);
+}
+
+// Insert a row; if the board's database predates dates (no taken_at column
+// yet), try again without the date so posting still works.
+async function insertRow(sb, table, row) {
+  let res = await sb.from(table).insert(row).select().single();
+  if (res.error && 'taken_at' in row && /taken_at/.test(res.error.message)) {
+    const { taken_at, ...rest } = row;
+    res = await sb.from(table).insert(rest).select().single();
+  }
+  return res;
+}
 
 class SupabaseBackend {
   constructor(client) {
@@ -112,9 +129,8 @@ class SupabaseBackend {
       const pp = await this.sb.storage.from('photos').upload(`${base}-poster.jpg`, media.poster, { contentType: 'image/jpeg' });
       if (!pp.error) poster_path = `${base}-poster.jpg`;
     }
-    const { data, error } = await this.sb.from('photos')
-      .insert({ ...fields, kind: media.kind, path, poster_path, author_name: u.name, z: Date.now() })
-      .select().single();
+    const { data, error } = await insertRow(this.sb, 'photos',
+      { ...fields, kind: media.kind, path, poster_path, author_name: u.name, z: Date.now() });
     if (error) {
       await this.sb.storage.from('photos').remove([path, poster_path].filter(Boolean));
       throw new Error(error.message);
@@ -134,8 +150,7 @@ class SupabaseBackend {
   }
 
   async addNote(note) {
-    const { data, error } = await this.sb.from('notes')
-      .insert({ ...note, author_name: this._user.name }).select().single();
+    const { data, error } = await insertRow(this.sb, 'notes', { ...note, author_name: this._user.name });
     fail(error);
     return data;
   }
@@ -151,10 +166,14 @@ class SupabaseBackend {
   }
 
   async addStroke(stroke) {
-    const { data, error } = await this.sb.from('strokes')
-      .insert({ ...stroke, author_name: this._user.name }).select().single();
+    const { data, error } = await insertRow(this.sb, 'strokes', { ...stroke, author_name: this._user.name });
     fail(error);
     return data;
+  }
+
+  async updateStroke(id, fields) {
+    const { error } = await this.sb.from('strokes').update(fields).eq('id', id);
+    fail(error);
   }
 
   async deleteStroke(id) {
@@ -327,6 +346,12 @@ class DemoBackend {
     const row = { photo_id: null, ...stroke, id: this._id(), author_id: this.db.user.id,
       author_name: this.db.user.name, created_at: this._now() };
     this.db.strokes.push(row); this._save(); this._emit('strokes', 'INSERT', row, null); return { ...row };
+  }
+  async updateStroke(id, fields) {
+    const st = this.db.strokes.find(x => x.id === id);
+    if (st) Object.assign(st, fields);
+    this._save();
+    if (st) this._emit('strokes', 'UPDATE', st, null);
   }
   async deleteStroke(id) { this.db.strokes = this.db.strokes.filter(s => s.id !== id); this._save(); this._emit('strokes', 'DELETE', null, { id }); }
 

@@ -48,6 +48,10 @@
   <section id="screen-board" class="screen" hidden>
     <div class="viewport" id="viewport" data-mode="move">
       <div class="world" id="world">
+        <div id="faded-layer">
+          <svg class="board-ink" id="board-ink-faded" width="1" height="1" aria-hidden="true"></svg>
+          <div id="board-notes-faded"></div>
+        </div>
         <div id="photos-layer"></div>
         <svg class="board-ink" id="board-ink" width="1" height="1" aria-hidden="true"></svg>
         <div id="board-notes"></div>
@@ -83,6 +87,9 @@
       <button class="icon-btn" id="zoom-out" aria-label="Zoom out">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z"/></svg>
       </button>
+      <button class="icon-btn" id="tl-btn" aria-label="Timeline" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 3v6l5 3 1-1.7-4-2.4V7z"/></svg>
+      </button>
       <button class="icon-btn" id="zoom-fit" aria-label="Show the whole board">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg>
       </button>
@@ -91,10 +98,36 @@
     <div class="photo-bar" id="photo-bar" hidden>
       <span class="small" id="photo-bar-info"></span>
       <button class="chip" id="photo-comments">💬 Comments</button>
+      <button class="chip" id="item-date">📅</button>
       <button class="chip danger" id="photo-delete" hidden>Delete</button>
     </div>
 
+    <button class="filter-pill" id="filter-pill" hidden>
+      <span id="filter-label"></span>
+      <span class="x" id="filter-clear" role="button" aria-label="Show everything">✕</span>
+    </button>
+
     <div class="bottom">
+      <div class="timeline" id="timeline" hidden>
+        <div class="tl-head">
+          <div class="tl-scales" id="tl-scales" role="group" aria-label="Timeline scale">
+            <button data-scale="day">Day</button><button data-scale="week">Week</button><button data-scale="month">Month</button><button data-scale="year">Year</button>
+          </div>
+          <div class="tl-actions">
+            <button class="chip" id="tl-dates" aria-expanded="false">Dates…</button>
+            <button class="chip" id="tl-all">All</button>
+          </div>
+        </div>
+        <div class="tl-nav">
+          <button class="tool-btn" id="tl-prev" aria-label="Earlier">‹</button>
+          <div class="tl-strip" id="tl-strip"></div>
+          <button class="tool-btn" id="tl-next" aria-label="Later">›</button>
+        </div>
+        <div class="tl-range" id="tl-range" hidden>
+          <label>From <input type="date" id="tl-from"></label>
+          <label>To <input type="date" id="tl-to"></label>
+        </div>
+      </div>
       <div class="hint" id="hint" aria-live="polite"></div>
       <div class="draw-tools" id="draw-tools" hidden>
         <div class="swatches" id="swatches"></div>
@@ -132,6 +165,8 @@
       <img id="upload-preview" alt="Picture to pin">
       <video id="upload-video" playsinline muted controls hidden></video>
       <label>Caption (optional) <input type="text" id="upload-caption" maxlength="200" placeholder="Say something about it"></label>
+      <label>Date <input type="datetime-local" id="upload-date"></label>
+      <p class="small muted" id="upload-date-hint"></p>
       <p class="error" id="upload-error" role="alert"></p>
       <div class="row">
         <button class="btn" type="button" id="upload-cancel">Cancel</button>
@@ -144,13 +179,29 @@
   <div class="sheet-backdrop" id="note-sheet" hidden>
     <form class="sheet" id="note-form">
       <div class="sheet-handle"></div>
-      <p class="small muted" id="note-author"></p>
+      <div class="note-top"><p class="small muted" id="note-author"></p><button class="chip" type="button" id="note-date" hidden>📅</button></div>
       <textarea id="note-text" maxlength="500" rows="4" class="hand" placeholder="Write your note…"></textarea>
       <div class="note-colors" id="note-colors"></div>
       <div class="row">
         <button class="btn danger" type="button" id="note-delete" hidden>Delete</button>
         <button class="btn" type="button" id="note-cancel">Close</button>
         <button class="btn primary" type="submit" id="note-save">Pin note</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Change a date ----------------------------------------------------- -->
+  <div class="sheet-backdrop" id="date-sheet" hidden>
+    <form class="sheet" id="date-form">
+      <div class="sheet-handle"></div>
+      <p><b id="date-what"></b></p>
+      <label>Date and time <input type="datetime-local" id="date-input" required></label>
+      <p class="small muted" id="date-hint"></p>
+      <p class="error" id="date-error" role="alert"></p>
+      <div class="row wrap">
+        <button class="btn" type="button" id="date-reset"></button>
+        <button class="btn" type="button" id="date-cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="date-save">Save</button>
       </div>
     </form>
   </div>
