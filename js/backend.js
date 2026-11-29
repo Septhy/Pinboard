@@ -78,13 +78,16 @@ class SupabaseBackend {
 
   // Everything on the board in one go.
   async loadBoard() {
-    const [p, n, s] = await Promise.all([
+    const [p, n, s, c] = await Promise.all([
       this.sb.from('photos').select('*').order('z'),
       this.sb.from('notes').select('*').order('created_at'),
       this.sb.from('strokes').select('*').order('created_at'),
+      this.sb.from('comments').select('*').order('created_at'),
     ]);
     fail(p.error); fail(n.error); fail(s.error);
-    return { photos: await this.signUrls(p.data), notes: n.data, strokes: s.data };
+    // A board set up before comments existed still loads, just without them.
+    const comments = c.error ? [] : c.data;
+    return { photos: await this.signUrls(p.data), notes: n.data, strokes: s.data, comments };
   }
 
   async getPhoto(id) {
@@ -155,11 +158,26 @@ class SupabaseBackend {
     fail(error);
   }
 
+  async addComment(photoId, body) {
+    const { data, error } = await this.sb.from('comments')
+      .insert({ photo_id: photoId, body, author_name: this._user.name }).select().single();
+    if (error && /comments/.test(error.message) && /(does not exist|schema cache)/.test(error.message)) {
+      throw new Error('Comments need the latest supabase/schema.sql. Run it once in the Supabase SQL Editor.');
+    }
+    fail(error);
+    return data;
+  }
+
+  async deleteComment(id) {
+    const { error } = await this.sb.from('comments').delete().eq('id', id);
+    fail(error);
+  }
+
   // onChange(table, eventType, newRow, oldRow): saved changes from the database.
   // onLive(message): quick position updates while someone is dragging.
   subscribe(onChange, onLive) {
     const db = this.sb.channel('board-db');
-    for (const table of ['photos', 'notes', 'strokes']) {
+    for (const table of ['photos', 'notes', 'strokes', 'comments']) {
       db.on('postgres_changes', { event: '*', schema: 'public', table },
         p => onChange(table, p.eventType, p.new, p.old));
     }
@@ -184,7 +202,7 @@ const DEMO_KEY = 'pinboard-demo-v2';
 class DemoBackend {
   constructor() {
     this.mode = 'demo';
-    this.db = { photos: [], notes: [], strokes: [], user: null };
+    this.db = { photos: [], notes: [], strokes: [], comments: [], user: null };
     try {
       const saved = JSON.parse(localStorage.getItem(DEMO_KEY) || 'null');
       if (saved) this.db = { ...this.db, ...saved };
@@ -228,6 +246,7 @@ class DemoBackend {
       photos: clone(this.db.photos).sort((a, b) => a.z - b.z),
       notes: clone(this.db.notes),
       strokes: clone(this.db.strokes),
+      comments: clone(this.db.comments || []),
     };
   }
 
@@ -266,6 +285,7 @@ class DemoBackend {
     this.db.photos = this.db.photos.filter(p => p.id !== photo.id);
     this.db.notes = this.db.notes.filter(n => n.photo_id !== photo.id);
     this.db.strokes = this.db.strokes.filter(s => s.photo_id !== photo.id);
+    this.db.comments = (this.db.comments || []).filter(c => c.photo_id !== photo.id);
     this._save();
     this._emit('photos', 'DELETE', null, { id: photo.id });
   }
@@ -289,6 +309,18 @@ class DemoBackend {
     this.db.strokes.push(row); this._save(); this._emit('strokes', 'INSERT', row, null); return { ...row };
   }
   async deleteStroke(id) { this.db.strokes = this.db.strokes.filter(s => s.id !== id); this._save(); this._emit('strokes', 'DELETE', null, { id }); }
+
+  async addComment(photoId, body) {
+    const row = { id: this._id(), photo_id: photoId, body, author_id: this.db.user.id,
+      author_name: this.db.user.name, created_at: this._now() };
+    (this.db.comments = this.db.comments || []).push(row);
+    this._save(); this._emit('comments', 'INSERT', row, null);
+    return { ...row };
+  }
+  async deleteComment(id) {
+    this.db.comments = (this.db.comments || []).filter(c => c.id !== id);
+    this._save(); this._emit('comments', 'DELETE', null, { id });
+  }
 
   subscribe(onChange, onLive) {
     if (typeof BroadcastChannel === 'undefined') return () => {};

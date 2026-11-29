@@ -14,7 +14,7 @@ const MAX_VIDEO_MB = 50;                  // Supabase free plan: 50 MB per file
 
 let api;
 const S = {
-  photos: [], notes: [], strokes: [],
+  photos: [], notes: [], strokes: [], comments: [],
   view: { tx: 0, ty: 0, scale: 1 },
   mode: 'move', selected: null,
   inkColor: INK_COLORS[0], inkSize: INK_SIZES[1],
@@ -68,6 +68,7 @@ function me() { return api.user(); }
 // Everyone shares one login, so "yours" means posted under your name on the board.
 function isMine(x) { const u = me(); return !!(x && u && u.name && x.author_name === u.name); }
 function photoById(id) { return S.photos.find(p => p.id === id); }
+function commentCount(photoId) { return S.comments.filter(c => c.photo_id === photoId).length; }
 
 // ---------------------------------------------------------------------------
 // Geometry. Pictures are stored by centre (x, y), width w and tilt rot.
@@ -254,6 +255,8 @@ function placePhoto(p) {
   Object.assign(e.ppin.style, { width: `${pin}px`, height: `${pin}px`, marginLeft: `${-pin / 2}px`, top: `${-pad - pin * 0.35}px` });
   const sm = e.cap.querySelector('small');
   if (sm) sm.style.fontSize = `${p.w * 0.038}px`;
+  const badge = e.root.querySelector('.cbadge');
+  if (badge) badge.style.top = `${h + capH}px`;   // centred on the frame's bottom edge
 }
 
 function fillPhoto(p) {
@@ -271,6 +274,17 @@ function fillPhoto(p) {
   const sm = document.createElement('small');
   sm.textContent = `${p.author_name || 'someone'} · ${timeAgo(p.created_at)}`;
   e.cap.append(sm);
+  e.root.querySelectorAll('.cbadge').forEach(b => b.remove());
+  const nComments = commentCount(p.id);
+  if (nComments) {
+    const b = document.createElement('div');
+    b.className = 'cbadge';
+    b.dataset.photo = p.id;
+    b.textContent = `💬 ${nComments}`;
+    b.setAttribute('role', 'button');
+    b.setAttribute('aria-label', `${nComments} comment${nComments === 1 ? '' : 's'}`);
+    e.root.append(b);
+  }
   e.root.classList.toggle('selected', S.selected === p.id);
   e.root.querySelectorAll('.handle').forEach(h => h.remove());
   if (S.selected === p.id) {
@@ -322,6 +336,8 @@ function updateSelectionBar() {
   $('photo-bar').hidden = false;
   $('photo-bar-info').textContent = `${p.caption ? `“${p.caption}” · ` : ''}${p.author_name || 'someone'}`;
   $('photo-delete').hidden = !isMine(p);
+  const n = commentCount(p.id);
+  $('photo-comments').textContent = n ? `💬 ${n}` : '💬 Comment';
 }
 
 $('photo-delete').addEventListener('click', async () => {
@@ -332,6 +348,7 @@ $('photo-delete').addEventListener('click', async () => {
     S.photos = S.photos.filter(x => x.id !== p.id);
     S.notes = S.notes.filter(n => n.photo_id !== p.id);
     S.strokes = S.strokes.filter(s => s.photo_id !== p.id);
+    S.comments = S.comments.filter(c => c.photo_id !== p.id);
     S.selected = null;
     renderAll();
     toast('Picture removed.');
@@ -404,6 +421,7 @@ function startSingle(e) {
   const t = e.target;
   const w = toWorld(e.clientX, e.clientY);
   if (S.mode === 'draw') { startStroke(e, w); return; }
+  const badge = t.closest('.cbadge');
   const handle = t.closest('.handle');
   const noteEl = t.closest('.sticky');
   const photoEl = t.closest('.photo');
@@ -413,6 +431,7 @@ function startSingle(e) {
     note: noteEl ? S.notes.find(n => n.id === noteEl.dataset.id) : null,
     noteEl,
     photo: photoEl ? photoById(photoEl.dataset.id) : null,
+    commentsFor: badge ? photoById(badge.dataset.photo) : null,
   };
 }
 
@@ -537,6 +556,7 @@ async function savePhoto(p, withZ) {
 }
 
 function tap(gest, e) {
+  if (gest.commentsFor) { openComments(gest.commentsFor); return; }
   if (gest.note) { openNoteSheet(gest.note); return; }
   if (S.mode === 'note') {
     const p = photoAt(gest.w.x, gest.w.y);
@@ -657,7 +677,7 @@ INK_SIZES.forEach((size, i) => {
 
 const HINTS = {
   move: 'Drag to look around · pinch to zoom · tap a picture to resize it, tap a video to play it',
-  selected: 'Drag the picture to move it · drag a corner or pinch it to resize',
+  selected: 'Drag to move · drag a corner or pinch to resize · 💬 to comment',
   note: 'Tap anywhere to stick a note',
   draw: 'Draw with one finger · two fingers to move around',
 };
@@ -773,6 +793,109 @@ async function dropNote() {
   try { await api.updateNote(n.id, { photo_id: n.photo_id, x: n.x, y: n.y }); }
   catch (err) { Object.assign(n, before); renderAll(); toast(`Couldn’t move the note: ${err.message}`, 4000); }
 }
+
+// ---------------------------------------------------------------------------
+// Comments under a picture or clip
+
+let commentsFor = null;          // photo id whose comments are open
+let commentsOpenedAt = 0;
+
+function openComments(p) {
+  commentsFor = p.id;
+  $('comments-thumb').src = p.kind === 'video' ? (p.poster_url || '') : (p.url || '');
+  $('comments-caption').textContent = p.caption || (p.kind === 'video' ? 'Video' : 'Picture');
+  $('comments-meta').textContent = `Pinned by ${p.author_name || 'someone'} · ${timeAgo(p.created_at)}`;
+  $('comment-text').value = '';
+  sizeCommentBox();
+  $('comments-sheet').hidden = false;
+  renderComments();
+  $('comment-list').scrollTop = $('comment-list').scrollHeight;
+  commentsOpenedAt = performance.now();
+}
+
+function closeComments() {
+  $('comments-sheet').hidden = true;
+  commentsFor = null;
+  $('comment-text').blur();
+}
+
+function renderComments() {
+  if (!commentsFor) return;
+  const list = $('comment-list');
+  const items = S.comments.filter(c => c.photo_id === commentsFor)
+    .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  list.replaceChildren(...items.map(c => {
+    const li = document.createElement('li');
+    li.className = `comment${isMine(c) ? ' mine' : ''}`;
+    const who = document.createElement('div');
+    who.className = 'who';
+    who.textContent = c.author_name || 'someone';
+    const when = document.createElement('span');
+    when.className = 'when';
+    when.textContent = timeAgo(c.created_at || new Date().toISOString());
+    who.append(when);
+    const text = document.createElement('div');
+    text.className = 'text';
+    text.textContent = c.body;
+    li.append(who, text);
+    if (isMine(c) && c.id) {
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'del'; del.textContent = 'Delete';
+      del.addEventListener('click', () => deleteComment(c));
+      li.append(del);
+    }
+    return li;
+  }));
+  $('comments-empty').hidden = items.length > 0;
+  if (nearBottom) list.scrollTop = list.scrollHeight;
+}
+
+async function deleteComment(c) {
+  if (!confirm('Delete your comment?')) return;
+  try {
+    await api.deleteComment(c.id);
+    S.comments = S.comments.filter(x => x.id !== c.id);
+    renderComments(); renderSoon();
+  } catch (err) { toast(err.message, 4000); }
+}
+
+function sizeCommentBox() {
+  const t = $('comment-text');
+  t.style.height = 'auto';
+  t.style.height = `${Math.min(120, t.scrollHeight || 44)}px`;
+}
+$('comment-text').addEventListener('input', sizeCommentBox);
+$('comment-text').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('comment-form').requestSubmit(); }
+});
+
+$('comment-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = $('comment-text').value.trim();
+  if (!body || !commentsFor) return;
+  const btn = $('comment-send');
+  busy(btn, true, '…');
+  try {
+    const saved = await api.addComment(commentsFor, body);
+    if (!S.comments.some(c => c.id === saved.id)) S.comments.push(saved);
+    $('comment-text').value = '';
+    sizeCommentBox();
+    renderComments();
+    $('comment-list').scrollTop = $('comment-list').scrollHeight;
+    renderSoon();
+  } catch (err) { toast(`Couldn’t send: ${err.message}`, 4500); }
+  finally { busy(btn, false); }
+});
+
+$('comments-close').addEventListener('click', closeComments);
+$('comments-sheet').addEventListener('click', e => {
+  if (e.target === $('comments-sheet') && performance.now() - commentsOpenedAt > 450) closeComments();
+});
+$('photo-comments').addEventListener('click', () => {
+  const p = S.selected && photoById(S.selected);
+  if (p) openComments(p);
+});
 
 // ---------------------------------------------------------------------------
 // Pinning a new picture
@@ -902,7 +1025,8 @@ $('upload-form').addEventListener('submit', async e => {
 async function loadBoard(first) {
   try {
     const d = await api.loadBoard();
-    S.photos = d.photos; S.notes = d.notes; S.strokes = d.strokes; S.loadedAt = Date.now();
+    S.photos = d.photos; S.notes = d.notes; S.strokes = d.strokes; S.comments = d.comments || [];
+    S.loadedAt = Date.now();
     renderAll();
     if (first) {
       let saved = null;
@@ -926,6 +1050,8 @@ async function onChange(table, type, row, old) {
       S.photos = S.photos.filter(p => p.id !== old.id);
       S.notes = S.notes.filter(n => n.photo_id !== old.id);
       S.strokes = S.strokes.filter(s => s.photo_id !== old.id);
+      S.comments = S.comments.filter(c => c.photo_id !== old.id);
+      if (commentsFor === old.id) closeComments();
     } else if (type === 'INSERT') {
       if (photoById(row.id)) return;
       const full = await api.getPhoto(row.id);
@@ -943,6 +1069,10 @@ async function onChange(table, type, row, old) {
       const n = S.notes.find(x => x.id === row.id);
       if (n) Object.assign(n, row); else S.notes.push(row);
     }
+  } else if (table === 'comments') {
+    if (type === 'DELETE') S.comments = S.comments.filter(c => c.id !== old.id);
+    else if (!S.comments.some(c => c.id === row.id)) S.comments.push(row);
+    if (commentsFor) renderComments();
   } else if (table === 'strokes') {
     if (type === 'DELETE') S.strokes = S.strokes.filter(s => s.id !== old.id);
     else if (!S.strokes.some(s => s.id === row.id)) {

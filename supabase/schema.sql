@@ -62,6 +62,17 @@ create table if not exists public.strokes (
 -- (for boards set up before lines carried a name)
 alter table public.strokes add column if not exists author_name text not null default '';
 
+-- Comments: a conversation under each picture or clip ------------------------
+create table if not exists public.comments (
+  id          uuid primary key default gen_random_uuid(),
+  photo_id    uuid not null references public.photos on delete cascade,
+  body        text not null check (char_length(body) between 1 and 1000),
+  author_id   uuid not null default auth.uid() references auth.users on delete cascade,
+  author_name text not null default '' check (char_length(author_name) <= 40),
+  created_at  timestamptz not null default now()
+);
+create index if not exists comments_photo_idx on public.comments (photo_id, created_at);
+
 create index if not exists notes_photo_idx   on public.notes (photo_id);
 create index if not exists strokes_photo_idx on public.strokes (photo_id);
 
@@ -69,11 +80,12 @@ create index if not exists strokes_photo_idx on public.strokes (photo_id);
 alter table public.photos  enable row level security;
 alter table public.notes   enable row level security;
 alter table public.strokes enable row level security;
+alter table public.comments enable row level security;
 
 do $$
 declare t text;
 begin
-  foreach t in array array['photos','notes','strokes'] loop
+  foreach t in array array['photos','notes','strokes','comments'] loop
     execute format('drop policy if exists "members read" on public.%I', t);
     execute format('drop policy if exists "members add own" on public.%I', t);
     execute format('drop policy if exists "owner edits" on public.%I', t);
@@ -89,9 +101,9 @@ end $$;
 -- it outright: signed-in members may use the tables (the rules above decide
 -- what exactly), and visitors who are not signed in get nothing at all.
 grant usage on schema public to authenticated;
-grant select, insert, delete on public.photos, public.notes, public.strokes to authenticated;
+grant select, insert, delete on public.photos, public.notes, public.strokes, public.comments to authenticated;
 grant update on public.notes, public.strokes to authenticated;
-revoke all on public.photos, public.notes, public.strokes from anon;
+revoke all on public.photos, public.notes, public.strokes, public.comments from anon;
 
 -- Any member may move, resize, tilt or bring forward ANY picture, but only
 -- those columns: captions, files and authors stay with whoever posted it.
@@ -126,4 +138,5 @@ begin
   begin alter publication supabase_realtime add table public.photos;  exception when duplicate_object then null; end;
   begin alter publication supabase_realtime add table public.notes;   exception when duplicate_object then null; end;
   begin alter publication supabase_realtime add table public.strokes; exception when duplicate_object then null; end;
+  begin alter publication supabase_realtime add table public.comments; exception when duplicate_object then null; end;
 end $$;
