@@ -120,9 +120,21 @@
         </div>
         <div class="tl-nav">
           <button class="tool-btn" id="tl-prev" aria-label="Earlier">‹</button>
-          <div class="tl-strip" id="tl-strip"></div>
+          <div class="tl-slider" id="tl-slider">
+            <span class="tl-bubble" id="tl-b1"></span>
+            <span class="tl-bubble" id="tl-b2"></span>
+            <span class="tl-more left" id="tl-more-left"></span>
+            <span class="tl-more right" id="tl-more-right"></span>
+            <div class="tl-marks" id="tl-marks"></div>
+            <div class="tl-track"></div>
+            <div class="tl-sel" id="tl-sel"></div>
+            <div class="tl-handle" id="tl-h1" role="slider" tabindex="0" aria-label="Start of the time window"></div>
+            <div class="tl-handle" id="tl-h2" role="slider" tabindex="0" aria-label="End of the time window"></div>
+            <div class="tl-ticks" id="tl-ticks"></div>
+          </div>
           <button class="tool-btn" id="tl-next" aria-label="Later">›</button>
         </div>
+        <div class="tl-readout" id="tl-readout"></div>
         <div class="tl-range" id="tl-range" hidden>
           <label>From <input type="date" id="tl-from"></label>
           <label>To <input type="date" id="tl-to"></label>

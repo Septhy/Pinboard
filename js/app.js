@@ -1029,22 +1029,30 @@ function periodAdd(scale, start, n) {
   if (scale === 'year') t.setFullYear(t.getFullYear() + n);
   return t.getTime();
 }
-function periodLabel(scale, start) {
-  const t = new Date(start), end = new Date(periodAdd(scale, start, 1) - 1);
-  const L = (d, o) => d.toLocaleDateString(undefined, o);
-  if (scale === 'day') return [L(t, { weekday: 'short' }), L(t, { day: 'numeric', month: 'short' })];
-  if (scale === 'week') return [`${t.getDate()}–${end.getDate()}`, L(end, { month: 'short' })];
-  if (scale === 'month') return [L(t, { month: 'short' }), String(t.getFullYear())];
-  return [String(t.getFullYear()), ''];
+function unitText(unit, t) {
+  const d = new Date(t);
+  if (unit === 'year') return String(d.getFullYear());
+  if (unit === 'month') return d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function filterLabel(f) {
   if (!f) return '';
   const L = (d, o) => new Date(d).toLocaleDateString(undefined, o);
-  if (f.scale === 'day') return L(f.from, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-  if (f.scale === 'week') return `Week of ${L(f.from, { day: 'numeric', month: 'short', year: 'numeric' })}`;
-  if (f.scale === 'month') return L(f.from, { month: 'long', year: 'numeric' });
-  if (f.scale === 'year') return String(new Date(f.from).getFullYear());
-  return `${fmtDate(f.from)} – ${fmtDate(f.to - 1)}`;
+  const unit = f.scale || 'day', single = f.to === periodAdd(unit, f.from, 1);
+  if (single) {
+    if (unit === 'day') return L(f.from, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    if (unit === 'week') return `Week of ${L(f.from, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    if (unit === 'month') return L(f.from, { month: 'long', year: 'numeric' });
+    return String(new Date(f.from).getFullYear());
+  }
+  const end = f.to - 1, sameYear = new Date(f.from).getFullYear() === new Date(end).getFullYear();
+  if (unit === 'year') return `${new Date(f.from).getFullYear()} – ${new Date(end).getFullYear()}`;
+  if (unit === 'month') return sameYear
+    ? `${L(f.from, { month: 'short' })} – ${L(end, { month: 'short', year: 'numeric' })}`
+    : `${unitText('month', f.from)} – ${unitText('month', end)}`;
+  return sameYear
+    ? `${L(f.from, { day: 'numeric', month: 'short' })} – ${L(end, { day: 'numeric', month: 'short', year: 'numeric' })}`
+    : `${unitText('day', f.from)} – ${unitText('day', end)}`;
 }
 
 function allDates() {
@@ -1071,10 +1079,51 @@ function bringActiveIntoView() {
   if (!seen) fitAll();
 }
 
-function pickPeriod(scale, anyTimeInside) {
-  const from = periodStart(scale, anyTimeInside);
-  setFilter({ scale, from, to: periodAdd(scale, from, 1) });
+// ---- The two-handle slider -------------------------------------------------
+// The line shows a stretch of time (the "axis"); the two handles mark the
+// start and end of the window. Handles snap to whole days, weeks, months or
+// years, depending on the scale chosen.
+
+const APPROX = { day: 864e5, week: 7 * 864e5, month: 30.44 * 864e5, year: 365.25 * 864e5 };
+const AXIS_PERIODS = { day: 45, week: 30, month: 24, year: 0 };   // 0: always the whole history
+let axis = null;   // { from, to }
+
+function snap(t) {
+  const sc = S.tlScale, a = periodStart(sc, t), b = periodAdd(sc, a, 1);
+  return t - a < b - t ? a : b;
 }
+function periodsBetween(from, to) {
+  let n = 0;
+  for (let t = from; t < to && n < 5000; t = periodAdd(S.tlScale, t, 1)) n++;
+  return Math.max(1, n);
+}
+function dataSpan() {
+  const d = allDates(), now = Date.now();
+  return { lo: Math.min(now, ...d), hi: Math.max(now, ...d) };
+}
+function makeAxis(centre) {
+  const sc = S.tlScale, { lo, hi } = dataSpan();
+  let from = periodAdd(sc, periodStart(sc, lo), -1), to = periodAdd(sc, periodStart(sc, hi), sc === 'year' ? 1 : 2);
+  const want = AXIS_PERIODS[sc];
+  if (want && (to - from) / APPROX[sc] > want) {
+    if (centre == null) { to = periodAdd(sc, periodStart(sc, hi), 1); from = periodAdd(sc, to, -want); }
+    else { from = periodAdd(sc, periodStart(sc, centre), -Math.floor(want / 2)); to = periodAdd(sc, from, want); }
+  }
+  if (sc === 'year' && (to - from) < 3 * APPROX.year) from = periodAdd('year', to, -3);
+  axis = { from, to };
+}
+function ensureAxisShowsWindow() {
+  if (!axis) makeAxis(S.filter ? (S.filter.from + S.filter.to) / 2 : null);
+  if (!S.filter) return;
+  const { from, to } = S.filter, len = axis.to - axis.from, margin = len * 0.08;
+  if (from < axis.from + margin || to > axis.to - margin || to - from > len) makeAxis((from + to) / 2);
+}
+
+function windowLabel(f) {
+  if (!f) return 'Everything';
+  return filterLabel(f);
+}
+function windowFor(from, to) { return { scale: S.tlScale, from, to }; }
 
 function renderTimeline() {
   const pill = $('filter-pill'), open = !$('timeline').hidden;
@@ -1082,63 +1131,176 @@ function renderTimeline() {
   $('filter-label').textContent = `🕒 ${filterLabel(S.filter)}`;
   $('tl-btn').setAttribute('aria-pressed', String(open || !!S.filter));
   if (!open) return;
-  const scale = S.tlScale;
-  for (const b of $('tl-scales').children) b.setAttribute('aria-pressed', String(b.dataset.scale === scale));
+  for (const b of $('tl-scales').children) b.setAttribute('aria-pressed', String(b.dataset.scale === S.tlScale));
   $('tl-from').value = S.filter ? toLocalInput(S.filter.from).slice(0, 10) : '';
   $('tl-to').value = S.filter ? toLocalInput(S.filter.to - 1).slice(0, 10) : '';
-
-  // One cell per period, from the earliest to the latest thing on the board.
-  const dates = allDates(), now = Date.now();
-  let lo = Math.min(now, ...dates), hi = Math.max(now, ...dates);
-  if (S.filter) { lo = Math.min(lo, S.filter.from); hi = Math.max(hi, S.filter.to - 1); }
-  let start = periodAdd(scale, periodStart(scale, lo), -1);
-  const last = periodAdd(scale, periodStart(scale, hi), 1);
-  const MAX = 800;
-  const centre = S.filter ? S.filter.from : now;
-  if ((last - start) / (periodAdd(scale, 0, 1) - periodAdd(scale, 0, 0) || 1) > MAX) {
-    start = periodAdd(scale, periodStart(scale, centre), -MAX / 2);
-  }
-  const counts = new Map(), posts = new Map();
-  const bump = (m, d) => { const k = periodStart(scale, d); m.set(k, (m.get(k) || 0) + 1); };
-  for (const d of dates) bump(counts, d);
-  for (const p of S.photos) bump(posts, photoDate(p));
-  const peak = Math.max(1, ...counts.values());
-  const strip = $('tl-strip');
-  const cells = [];
-  let selectedCell = null, nowCell = null;
-  for (let t = start, i = 0; t <= last && i < MAX + 4; t = periodAdd(scale, t, 1), i++) {
-    const c = counts.get(t) || 0, n = posts.get(t) || 0;
-    const b = document.createElement('button');
-    b.className = `tl-cell${c ? '' : ' empty'}`;
-    b.dataset.t = String(t);
-    const on = !!S.filter && S.filter.scale === scale && S.filter.from === t;
-    b.setAttribute('aria-pressed', String(on));
-    const [a, sub] = periodLabel(scale, t);
-    b.setAttribute('aria-label', `${a} ${sub}: ${n} post${n === 1 ? '' : 's'}`);
-    if (n) { const badge = document.createElement('span'); badge.className = 'n'; badge.textContent = String(n); b.append(badge); }
-    const bar = document.createElement('span'); bar.className = 'bar'; bar.style.height = `${c ? 4 + 18 * c / peak : 0}px`;
-    const lbl = document.createElement('span'); lbl.className = 'lbl'; lbl.textContent = a;
-    if (sub) { const sm = document.createElement('small'); sm.textContent = sub; lbl.append(sm); }
-    b.append(bar, lbl);
-    if (now >= t && now < periodAdd(scale, t, 1)) { b.classList.add('now'); nowCell = b; }
-    if (on) selectedCell = b;
-    b.addEventListener('click', () => {
-      if (on) setFilter(null); else pickPeriod(scale, t);
-    });
-    cells.push(b);
-  }
-  const keepScroll = strip.dataset.scale === scale && strip.dataset.start === String(start);
-  const x = strip.scrollLeft;
-  strip.replaceChildren(...cells);
-  strip.dataset.scale = scale; strip.dataset.start = String(start);
-  if (keepScroll) strip.scrollLeft = x;
-  else (selectedCell || nowCell || cells[cells.length - 1]).scrollIntoView({ inline: 'center', block: 'nearest' });
+  ensureAxisShowsWindow();
+  drawSlider();
 }
+
+function drawSlider() {
+  const el = $('tl-slider'), W = el.clientWidth, PAD = 18, inner = Math.max(1, W - PAD * 2);
+  const x = t => PAD + (t - axis.from) / (axis.to - axis.from) * inner;
+  const f = S.filter || { from: axis.from, to: axis.to };
+  const x1 = clamp(x(f.from), PAD, PAD + inner), x2 = clamp(x(f.to), PAD, PAD + inner);
+  $('tl-sel').style.left = `${x1}px`; $('tl-sel').style.width = `${Math.max(2, x2 - x1)}px`;
+  $('tl-h1').style.left = `${x1}px`; $('tl-h2').style.left = `${x2}px`;
+  $('tl-h1').setAttribute('aria-valuetext', fmtDate(f.from));
+  $('tl-h2').setAttribute('aria-valuetext', fmtDate(f.to - 1));
+
+  // Marks where things were posted: tall for pictures and videos, short for notes and lines.
+  const marks = [];
+  let before = 0, after = 0;
+  const mark = (t, tall) => {
+    if (t < axis.from) { if (tall) before++; return; }
+    if (t >= axis.to) { if (tall) after++; return; }
+    const m = document.createElement('span');
+    m.className = `tl-mark${tall ? ' tall' : ''}${inRange(t) ? ' on' : ''}`;
+    m.style.left = `${x(t)}px`;
+    marks.push(m);
+  };
+  for (const n of S.notes) mark(itemDate(n), false);
+  for (const st of S.strokes) mark(itemDate(st), false);
+  for (const p of S.photos) mark(photoDate(p), true);
+  $('tl-marks').replaceChildren(...marks);
+  $('tl-more-left').textContent = before ? `◂ ${before}` : '';
+  $('tl-more-right').textContent = after ? `${after} ▸` : '';
+
+  // Ticks and labels, spaced so they never crowd.
+  const days = (axis.to - axis.from) / 864e5;
+  const unit = days > 1100 ? 'year' : days > 120 ? 'month' : days > 24 ? 'week' : 'day';
+  const ticks = [], cands = [];
+  for (let t = periodStart(unit, axis.from); t <= axis.to; t = periodAdd(unit, t, 1)) {
+    if (t < axis.from) continue;
+    const tx = x(t), d = new Date(t);
+    const tick = document.createElement('span');
+    tick.className = 'tl-tick'; tick.style.left = `${tx}px`;
+    ticks.push(tick);
+    const yearStart = d.getMonth() === 0 && d.getDate() === 1;
+    let text;
+    if (unit === 'year' || (unit === 'month' && yearStart)) text = String(d.getFullYear());
+    else if (unit === 'month') text = d.toLocaleDateString(undefined, { month: 'short' });
+    else text = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    cands.push({ tx, text, strong: unit !== 'year' && yearStart, rank: yearStart ? 0 : 1 });
+  }
+  const gap = unit === 'year' || unit === 'month' ? 32 : 48, placed = [];
+  for (const c of cands.sort((p, q) => p.rank - q.rank)) {
+    if (placed.some(px => Math.abs(px - c.tx) < gap)) continue;
+    placed.push(c.tx);
+    const lb = document.createElement('span');
+    lb.className = `tl-label${c.strong ? ' strong' : ''}`;
+    lb.style.left = `${c.tx}px`; lb.textContent = c.text;
+    ticks.push(lb);
+  }
+  $('tl-ticks').replaceChildren(...ticks);
+
+  placeBubbles(f, x1, x2, W);
+
+  const posts = S.photos.filter(p => inRange(photoDate(p))).length;
+  $('tl-readout').textContent = `${windowLabel(S.filter)} · ${posts} post${posts === 1 ? '' : 's'}`;
+}
+
+// Date bubbles over the two handles; they merge into one when close together.
+function bubbleText(t) { return unitText(S.filter ? S.filter.scale : S.tlScale, t); }
+function put0(b, text, x, W) {
+  b.hidden = false; b.textContent = text;
+  const w = b.offsetWidth, left = clamp(x, w / 2, W - w / 2);
+  b.style.left = `${left}px`; b.style.setProperty('--arrow', '50%');
+}
+function placeBubbles(f, x1, x2, W) {
+  const b1 = $('tl-b1'), b2 = $('tl-b2');
+  if (!S.filter) { put0(b1, 'Everything', (x1 + x2) / 2, W); b2.hidden = true; return; }
+  const a = bubbleText(f.from), z = bubbleText(f.to - 1);
+  const put = (b, text, x) => {
+    b.hidden = false; b.textContent = text;
+    const w = b.offsetWidth, left = clamp(x, w / 2, W - w / 2);
+    b.style.left = `${left}px`;
+    b.style.setProperty('--arrow', `${clamp(50 + (x - left) / w * 100, 12, 88)}%`);   // arrow still points at the handle
+    return { l: left - w / 2, r: left + w / 2 };
+  };
+  if (a === z) { put(b1, a, (x1 + x2) / 2); b2.hidden = true; return; }
+  const r1 = put(b1, a, x1), r2 = put(b2, z, x2);
+  if (r1.r + 4 > r2.l) { put(b1, S.filter ? filterLabel(S.filter) : `${a} – ${z}`, (x1 + x2) / 2); b2.hidden = true; }
+}
+
+// Dragging: either handle, the window between them, or a tap on the line.
+let sliderDrag = null, sliderFrame = 0;
+function sliderTime(clientX) {
+  const r = $('tl-slider').getBoundingClientRect(), PAD = 18;
+  return axis.from + clamp((clientX - r.left - PAD) / Math.max(1, r.width - PAD * 2), 0, 1) * (axis.to - axis.from);
+}
+function applyWindowLive(from, to) {
+  S.filter = windowFor(from, to);
+  S.selected = null; S.selectedStroke = null;
+  if (sliderFrame) return;
+  sliderFrame = requestAnimationFrame(() => { sliderFrame = 0; renderAll(); });
+}
+$('tl-slider').addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  e.preventDefault();
+  const el = $('tl-slider');
+  el.setPointerCapture(e.pointerId);
+  const t = sliderTime(e.clientX);
+  const f = S.filter || { from: snap(axis.from), to: snap(axis.to) };
+  const h1 = $('tl-h1').getBoundingClientRect(), h2 = $('tl-h2').getBoundingClientRect();
+  const d1 = Math.abs(e.clientX - (h1.left + h1.width / 2)), d2 = Math.abs(e.clientX - (h2.left + h2.width / 2));
+  let kind;
+  if (Math.min(d1, d2) <= 24) kind = d1 < d2 || (d1 === d2 && e.clientX < h1.left) ? 'start' : 'end';
+  else if (t > f.from && t < f.to) kind = 'move';
+  else kind = 'jump';
+  sliderDrag = { id: e.pointerId, kind, t0: t, from0: f.from, to0: f.to, n: periodsBetween(f.from, f.to), moved: false };
+  el.classList.add('dragging');
+  if (kind === 'jump') {
+    // Centre the window where you tapped, keeping its length.
+    const from = snap(t - (f.to - f.from) / 2);
+    sliderDrag.kind = 'move'; sliderDrag.t0 = t; sliderDrag.from0 = from; sliderDrag.to0 = periodAdd(S.tlScale, from, sliderDrag.n);
+    applyWindowLive(sliderDrag.from0, sliderDrag.to0);
+  }
+});
+$('tl-slider').addEventListener('pointermove', e => {
+  const d = sliderDrag;
+  if (!d || e.pointerId !== d.id) return;
+  const t = sliderTime(e.clientX), sc = S.tlScale;
+  let from = S.filter ? S.filter.from : d.from0, to = S.filter ? S.filter.to : d.to0;
+  if (d.kind === 'start') from = Math.min(snap(t), periodAdd(sc, to, -1));
+  else if (d.kind === 'end') to = Math.max(snap(t), periodAdd(sc, from, 1));
+  else { from = snap(d.from0 + (t - d.t0)); to = periodAdd(sc, from, d.n); }
+  d.moved = true;
+  if (!S.filter || from !== S.filter.from || to !== S.filter.to) applyWindowLive(from, to);
+});
+function endSliderDrag(e) {
+  const d = sliderDrag;
+  if (!d || e.pointerId !== d.id) return;
+  sliderDrag = null;
+  $('tl-slider').classList.remove('dragging');
+  if (S.filter && S.filter.from <= snap(axis.from) && S.filter.to >= snap(axis.to) && periodsBetween(axis.from, axis.to) > 1 && d.kind !== 'move') {
+    // Stretched over the whole line: that's everything.
+    const { lo, hi } = dataSpan();
+    if (S.filter.from <= lo && S.filter.to > hi) S.filter = null;
+  }
+  setFilter(S.filter);
+}
+$('tl-slider').addEventListener('pointerup', endSliderDrag);
+$('tl-slider').addEventListener('pointercancel', endSliderDrag);
+// Keyboard: arrows move a handle by one step.
+for (const [id, which] of [['tl-h1', 'start'], ['tl-h2', 'end']]) {
+  $(id).addEventListener('keydown', e => {
+    const dir = e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : 0;
+    if (!dir) return;
+    e.preventDefault();
+    const sc = S.tlScale, f = S.filter || { from: snap(axis.from), to: snap(axis.to) };
+    let { from, to } = f;
+    if (which === 'start') from = Math.min(periodAdd(sc, periodStart(sc, from), dir), periodAdd(sc, to, -1));
+    else to = Math.max(periodAdd(sc, snap(to), dir), periodAdd(sc, from, 1));
+    setFilter(windowFor(from, to));
+  });
+}
+window.addEventListener('resize', () => { if (!$('timeline').hidden) drawSlider(); });
 
 function toggleTimeline(open = $('timeline').hidden) {
   $('timeline').hidden = !open;
   $('draw-tools').hidden = open || S.mode !== 'draw';
-  $('tl-strip').dataset.scale = '';
+  axis = null;
   renderTimeline();
   showHint();
 }
@@ -1146,7 +1308,7 @@ $('tl-btn').addEventListener('click', () => toggleTimeline());
 $('filter-pill').addEventListener('click', e => {
   if (e.target.closest('#filter-clear')) setFilter(null); else toggleTimeline(true);
 });
-$('tl-all').addEventListener('click', () => setFilter(null));
+$('tl-all').addEventListener('click', () => { axis = null; setFilter(null); });
 $('tl-dates').addEventListener('click', () => {
   const open = $('tl-range').hidden;
   $('tl-range').hidden = !open;
@@ -1156,20 +1318,32 @@ for (const b of $('tl-scales').children) {
   b.addEventListener('click', () => {
     const scale = b.dataset.scale;
     S.tlScale = scale;
-    // Zoom the timeline in or out around what you're looking at: when zooming
-    // in, land on the first period inside the current one that has posts.
+    axis = null;
+    // Re-snap the window to the new scale, keeping roughly the same time.
     if (S.filter) {
       const f = S.filter;
-      const inside = allDates().filter(d => d >= f.from && d < f.to).sort((a, b) => a - b)[0];
-      pickPeriod(scale, inside ?? f.from + Math.min((f.to - f.from) / 2, 12 * 3600 * 1000));
+      let from = periodStart(scale, f.from), to = periodAdd(scale, periodStart(scale, f.to - 1), 1);
+      if (scale !== 'year' && (f.to - f.from) > 3 * APPROX[scale] * AXIS_PERIODS[scale] / 4) {
+        // Zooming in from a big window: start with the first period that has posts.
+        const first = allDates().filter(d => d >= f.from && d < f.to).sort((a, b) => a - b)[0];
+        from = periodStart(scale, first ?? f.from); to = periodAdd(scale, from, 1);
+      }
+      setFilter(windowFor(from, to));
     } else renderTimeline();
   });
 }
 function stepFilter(dir) {
-  if (!S.filter) { pickPeriod(S.tlScale, Date.now()); return; }
+  const sc = S.tlScale;
+  if (!S.filter) { const from = periodStart(sc, Date.now()); setFilter(windowFor(from, periodAdd(sc, from, 1))); return; }
   const f = S.filter;
-  if (f.scale === 'custom') { const len = f.to - f.from; setFilter({ ...f, from: f.from + dir * len, to: f.to + dir * len }); }
-  else pickPeriod(f.scale, periodAdd(f.scale, f.from, dir));
+  const aligned = f.scale === sc && f.from === periodStart(sc, f.from) && f.to === periodStart(sc, f.to);
+  if (aligned) {
+    const n = periodsBetween(f.from, f.to), from = periodAdd(sc, f.from, dir * n);
+    setFilter(windowFor(from, periodAdd(sc, from, n)));
+  } else {
+    const len = f.to - f.from;
+    setFilter({ scale: 'day', from: f.from + dir * len, to: f.to + dir * len });
+  }
 }
 $('tl-prev').addEventListener('click', () => stepFilter(-1));
 $('tl-next').addEventListener('click', () => stepFilter(1));
@@ -1181,7 +1355,7 @@ function applyRange(changed) {
   if (!Number.isFinite(from) || !Number.isFinite(to)) return;
   // Keep the range the right way round: move the other end to meet the one you changed.
   if (to < from) { if (changed === 'to') from = to; else to = from; }
-  setFilter({ scale: 'custom', from, to: periodAdd('day', to, 1) });
+  setFilter({ scale: 'day', from, to: periodAdd('day', to, 1) });
 }
 $('tl-from').addEventListener('change', () => applyRange('from'));
 $('tl-to').addEventListener('change', () => applyRange('to'));

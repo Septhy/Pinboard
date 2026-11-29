@@ -344,25 +344,42 @@ path.ink.sel { filter: drop-shadow(0 0 2px #1e88e5) drop-shadow(0 0 4px #1e88e5)
 .tl-scales button { border: none; background: none; padding: 7px 9px; border-radius: 11px; font-size: 14px; cursor: pointer; color: var(--muted); }
 .tl-scales button[aria-pressed="true"] { background: #fff; color: #0d5c91; font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 .tl-nav { display: flex; align-items: stretch; gap: 6px; }
-.tl-nav .tool-btn { height: auto; min-height: 52px; width: 34px; border-radius: 12px; font-size: 24px; flex: none; }
-.tl-strip {
-  flex: 1; display: flex; gap: 4px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
-  -webkit-overflow-scrolling: touch; touch-action: pan-x; padding: 2px 0;
+.tl-nav { align-items: center; }
+.tl-nav .tool-btn { height: 52px; min-height: 52px; width: 34px; border-radius: 12px; font-size: 24px; flex: none; }
+.tl-slider {
+  position: relative; flex: 1; min-width: 0; height: 92px;
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer;
 }
-.tl-strip::-webkit-scrollbar { display: none; }
-.tl-cell {
-  flex: none; min-width: 54px; height: 52px; border: 2px solid transparent; border-radius: 12px; background: #eef4f8;
-  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px;
-  padding: 4px 6px; font-size: 12px; line-height: 1.1; cursor: pointer; scroll-snap-align: center; position: relative;
+.tl-track { position: absolute; left: 18px; right: 18px; top: 50px; height: 4px; margin-top: -2px; background: #d3e1ea; border-radius: 2px; }
+.tl-sel { position: absolute; top: 50px; height: 12px; margin-top: -6px; background: rgba(30,136,229,.35); border-radius: 6px; cursor: grab; }
+.tl-slider.dragging .tl-sel { cursor: grabbing; }
+.tl-handle {
+  position: absolute; top: 50px; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
+  background: #fff; border: 3px solid var(--select); box-shadow: 0 2px 5px rgba(0,0,0,.3); z-index: 2;
 }
-.tl-cell .bar { width: 22px; border-radius: 3px 3px 0 0; background: #9cc9e8; }
-.tl-cell .lbl { white-space: nowrap; color: var(--ink); }
-.tl-cell .lbl small { display: block; color: var(--muted); font-size: 11px; }
-.tl-cell .n { position: absolute; top: 3px; right: 5px; font-size: 11px; font-weight: 700; color: #0d5c91; }
-.tl-cell.now .lbl { font-weight: 700; }
-.tl-cell.empty { opacity: .55; }
-.tl-cell[aria-pressed="true"] { border-color: var(--select); background: #dbeefa; }
-.tl-cell[aria-pressed="true"] .bar { background: var(--select); }
+.tl-handle:focus-visible { outline: 3px solid #90caf9; outline-offset: 2px; }
+.tl-slider.dragging .tl-handle { transform: scale(1.1); }
+.tl-bubble {
+  position: absolute; top: 0; z-index: 3; transform: translateX(-50%);
+  background: var(--select); color: #fff; font-size: 12px; font-weight: 700; line-height: 1;
+  padding: 5px 8px; border-radius: 9px; white-space: nowrap; pointer-events: none;
+}
+.tl-bubble::after {
+  content: ''; position: absolute; left: var(--arrow, 50%); bottom: -5px; margin-left: -5px;
+  border: 5px solid transparent; border-bottom: 0; border-top-color: var(--select);
+}
+.tl-marks { position: absolute; inset: 0; pointer-events: none; }
+.tl-mark { position: absolute; top: 38px; width: 2px; height: 6px; margin-left: -1px; background: #b4c6d3; border-radius: 1px; }
+.tl-mark.tall { top: 30px; width: 3px; height: 14px; margin-left: -1.5px; background: #8fa8ba; }
+.tl-mark.on { background: #64b5f6; }
+.tl-mark.tall.on { background: var(--select); }
+.tl-more { position: absolute; top: 30px; font-size: 11px; color: var(--muted); pointer-events: none; }
+.tl-more.left { left: 0; } .tl-more.right { right: 0; }
+.tl-ticks { position: absolute; inset: 0; pointer-events: none; }
+.tl-tick { position: absolute; top: 57px; width: 1px; height: 5px; background: #a9bccb; }
+.tl-label { position: absolute; top: 65px; transform: translateX(-50%); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.tl-label.strong { font-weight: 700; color: var(--ink); }
+.tl-readout { text-align: center; font-size: 13px; font-weight: 600; color: #0d5c91; margin-top: -4px; }
 .tl-range { display: flex; gap: 8px; }
 .tl-actions { display: flex; gap: 6px; }
 .tl-actions .chip { padding: 0 10px; }
