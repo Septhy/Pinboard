@@ -2,15 +2,28 @@ import { createBackend } from './backend.js';
 import { BOARD_TITLE } from './config.js';
 
 const $ = id => document.getElementById(id);
+const SVG = 'http://www.w3.org/2000/svg';
 const NOTE_COLORS = { yellow: '#fff59d', pink: '#f8bbd0', blue: '#b3e5fc', green: '#c5e1a5', orange: '#ffcc80' };
 const INK_COLORS = ['#e53935', '#1e88e5', '#43a047', '#fdd835', '#ffffff', '#111111'];
-const INK_SIZES = [0.006, 0.012, 0.024];   // fraction of the photo's width
-const MOVE_SLOP = 8;                        // px a finger may wobble before it counts as a drag
+const INK_SIZES = [3, 6, 12];            // pen width in screen pixels at the time of drawing
+const SLOP = 8;                           // px a finger may wobble before a tap becomes a drag
+const MIN_SCALE = 0.05, MAX_SCALE = 5;
+const MIN_W = 60, MAX_W = 6000;           // picture width on the board
+const LIVE_EVERY_MS = 60;                 // how often a drag is sent to friends
+const MAX_VIDEO_MB = 50;                  // Supabase free plan: 50 MB per file
 
 let api;
-let photos = [];
-let photosLoadedAt = 0;
+const S = {
+  photos: [], notes: [], strokes: [],
+  view: { tx: 0, ty: 0, scale: 1 },
+  mode: 'move', selected: null,
+  inkColor: INK_COLORS[0], inkSize: INK_SIZES[1],
+  loadedAt: 0,
+};
 let unsubscribe = () => {};
+
+const vp = $('viewport');
+const world = $('world');
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -22,13 +35,12 @@ function show(screenId) {
 let toastTimer;
 function toast(msg, ms = 2600) {
   const t = $('toast');
-  t.textContent = msg;
-  t.hidden = false;
+  t.textContent = msg; t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
 
-function tiltFor(id, range = 4) {
+function hashTilt(id, range) {
   let h = 0;
   for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) | 0;
   return ((Math.abs(h) % 1000) / 1000 * 2 - 1) * range;
@@ -49,7 +61,899 @@ function busy(button, on, label) {
   button.disabled = on;
 }
 
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const r1 = v => Math.round(v * 10) / 10;
+const r4 = v => Math.round(v * 10000) / 10000;
 function me() { return api.user(); }
+function photoById(id) { return S.photos.find(p => p.id === id); }
+
+// ---------------------------------------------------------------------------
+// Geometry. Pictures are stored by centre (x, y), width w and tilt rot.
+// Things on a picture use u, v from 0 to 1 across its image.
+
+function photoH(p) { return p.w * p.height / p.width; }
+
+function vpRect() { return vp.getBoundingClientRect(); }
+function toWorld(cx, cy) {
+  const r = vpRect(), v = S.view;
+  return { x: (cx - r.left - v.tx) / v.scale, y: (cy - r.top - v.ty) / v.scale };
+}
+function worldToPhoto(p, wx, wy) {
+  const a = -p.rot * Math.PI / 180, dx = wx - p.x, dy = wy - p.y;
+  const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+  return { u: lx / p.w + 0.5, v: ly / photoH(p) + 0.5, lx, ly };
+}
+function photoToWorld(p, u, v) {
+  const a = p.rot * Math.PI / 180, lx = (u - 0.5) * p.w, ly = (v - 0.5) * photoH(p);
+  return { x: p.x + lx * Math.cos(a) - ly * Math.sin(a), y: p.y + lx * Math.sin(a) + ly * Math.cos(a) };
+}
+function photoAt(wx, wy) {
+  const sorted = [...S.photos].sort((a, b) => b.z - a.z);
+  for (const p of sorted) {
+    const { u, v } = worldToPhoto(p, wx, wy);
+    if (u >= 0 && u <= 1 && v >= 0 && v <= 1) return p;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Pan and zoom
+
+let saveViewTimer;
+function applyView() {
+  const { tx, ty, scale } = S.view;
+  world.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  world.style.setProperty('--inv', String(1 / scale));
+  const g = 24 * scale;
+  vp.style.backgroundSize = `${g}px ${g}px`;
+  vp.style.backgroundPosition = `${tx}px ${ty}px`;
+  clearTimeout(saveViewTimer);
+  saveViewTimer = setTimeout(() => {
+    try { localStorage.setItem('pinboard-view', JSON.stringify(S.view)); } catch { /* fine */ }
+  }, 400);
+}
+
+function zoomAt(sx, sy, factor) {
+  const v = S.view, r = vpRect();
+  const ns = clamp(v.scale * factor, MIN_SCALE, MAX_SCALE);
+  const px = sx - r.left, py = sy - r.top;
+  v.tx = px - (px - v.tx) * ns / v.scale;
+  v.ty = py - (py - v.ty) * ns / v.scale;
+  v.scale = ns;
+  applyView();
+}
+
+function fitAll() {
+  const r = vpRect();
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const add = (x, y) => { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };
+  for (const p of S.photos) {
+    const rad = Math.hypot(p.w, photoH(p)) * 0.6;
+    add(p.x - rad, p.y - rad); add(p.x + rad, p.y + rad);
+  }
+  for (const n of S.notes) if (!n.photo_id) { add(n.x - 110, n.y - 20); add(n.x + 110, n.y + 120); }
+  for (const s of S.strokes) if (!s.photo_id) for (const [x, y] of s.points) add(x, y);
+  if (minX === Infinity) { S.view = { tx: r.width / 2, ty: r.height / 2, scale: 1 }; applyView(); return; }
+  const bw = maxX - minX, bh = maxY - minY;
+  const scale = clamp(Math.min((r.width - 40) / bw, (r.height - 220) / bh), MIN_SCALE, 1.5);
+  S.view = {
+    scale,
+    tx: r.width / 2 - (minX + bw / 2) * scale,
+    ty: (r.height - 60) / 2 + 20 - (minY + bh / 2) * scale,
+  };
+  applyView();
+}
+
+$('zoom-in').addEventListener('click', () => { const r = vpRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.4); });
+$('zoom-out').addEventListener('click', () => { const r = vpRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1 / 1.4); });
+$('zoom-fit').addEventListener('click', fitAll);
+vp.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+}, { passive: false });
+// Stop Safari zooming the whole page instead of the board.
+for (const ev of ['gesturestart', 'gesturechange']) document.addEventListener(ev, e => e.preventDefault());
+
+// ---------------------------------------------------------------------------
+// Drawing everything on the board
+
+const photoEls = new Map();   // id -> { root, frame, img, svg, notes, cap, ppin }
+
+function pathData(points, toSvg) {
+  if (!points.length) return '';
+  const P = points.map(toSvg);
+  if (P.length === 1) return `M${P[0][0]} ${P[0][1]}l0.01 0`;
+  let d = `M${P[0][0]} ${P[0][1]}`;
+  for (let i = 1; i < P.length - 1; i++) {
+    const mx = (P[i][0] + P[i + 1][0]) / 2, my = (P[i][1] + P[i + 1][1]) / 2;
+    d += `Q${P[i][0]} ${P[i][1]} ${mx} ${my}`;
+  }
+  const L = P[P.length - 1];
+  return `${d}L${L[0]} ${L[1]}`;
+}
+
+// A picture's ink uses a 1000-wide coordinate box so lines scale with it.
+function photoSvgPoint(p) { const k = 1000 * p.height / p.width; return pt => [r1(pt[0] * 1000), r1(pt[1] * k)]; }
+const boardSvgPoint = pt => pt;
+
+function strokeEl(s) {
+  const p = s.photo_id ? photoById(s.photo_id) : null;
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('class', 'ink');
+  path.setAttribute('stroke', s.color);
+  path.setAttribute('stroke-width', String(p ? s.width * 1000 : s.width));
+  path.setAttribute('d', pathData(s.points, p ? photoSvgPoint(p) : boardSvgPoint));
+  return path;
+}
+
+function stickyEl(n) {
+  const el = document.createElement('div');
+  el.className = 'sticky';
+  el.dataset.id = n.id || '';
+  el.textContent = n.body;
+  el.style.background = NOTE_COLORS[n.color] || NOTE_COLORS.yellow;
+  el.style.setProperty('--tilt', `${hashTilt(n.id || n.body, 5)}deg`);
+  el.setAttribute('role', 'button');
+  el.setAttribute('aria-label', `Note from ${n.author_name || 'someone'}: ${n.body}`);
+  if (n.photo_id) { el.style.left = `${n.x * 100}%`; el.style.top = `${n.y * 100}%`; }
+  else { el.style.left = `${n.x}px`; el.style.top = `${n.y}px`; }
+  return el;
+}
+
+function makePhotoEl(p) {
+  const root = document.createElement('div');
+  root.className = 'photo';
+  root.dataset.id = p.id;
+  const frame = document.createElement('div'); frame.className = 'frame';
+  let img;
+  if (p.kind === 'video') {
+    img = document.createElement('video');
+    img.playsInline = true; img.loop = true; img.preload = 'metadata';
+    img.setAttribute('playsinline', '');
+    if (p.poster_url) img.poster = p.poster_url;
+    img.src = p.url;
+    img.addEventListener('play', () => root.classList.add('playing'));
+    img.addEventListener('pause', () => root.classList.remove('playing'));
+  } else {
+    img = document.createElement('img'); img.draggable = false;
+    img.src = p.url;
+  }
+  img.setAttribute('aria-label', p.caption || (p.kind === 'video' ? 'Pinned video' : 'Pinned picture'));
+  const svg = document.createElementNS(SVG, 'svg'); svg.setAttribute('class', 'ink-layer');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  const notes = document.createElement('div'); notes.className = 'notes';
+  const cap = document.createElement('div'); cap.className = 'cap';
+  const ppin = document.createElement('div'); ppin.className = 'ppin';
+  root.append(frame, img, svg, notes, cap, ppin);
+  if (p.kind === 'video') {
+    const play = document.createElement('div');
+    play.className = 'play';
+    play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l15 8-15 8z"/></svg>';
+    root.insertBefore(play, svg);
+  }
+  const els = { root, frame, img, svg, notes, cap, ppin, url: p.url };
+  photoEls.set(p.id, els);
+  $('photos-layer').append(root);
+  return els;
+}
+
+// Position and size only: cheap enough to run on every finger move.
+function placePhoto(p) {
+  const e = photoEls.get(p.id);
+  if (!e) return;
+  const h = photoH(p), pad = p.w * 0.045, capH = p.w * 0.17;
+  Object.assign(e.root.style, {
+    left: `${p.x - p.w / 2}px`, top: `${p.y - h / 2}px`, width: `${p.w}px`, height: `${h}px`,
+    transform: `rotate(${p.rot}deg)`,
+  });
+  Object.assign(e.frame.style, { left: `${-pad}px`, top: `${-pad}px`, width: `${p.w + pad * 2}px`, height: `${h + pad + capH}px` });
+  Object.assign(e.cap.style, { top: `${h + pad * 0.35}px`, fontSize: `${p.w * 0.075}px`, padding: `0 ${pad}px` });
+  const pin = p.w * 0.07;
+  Object.assign(e.ppin.style, { width: `${pin}px`, height: `${pin}px`, marginLeft: `${-pin / 2}px`, top: `${-pad - pin * 0.35}px` });
+  const sm = e.cap.querySelector('small');
+  if (sm) sm.style.fontSize = `${p.w * 0.038}px`;
+}
+
+function fillPhoto(p) {
+  const e = photoEls.get(p.id) || makePhotoEl(p);
+  if (e.url !== p.url && p.url) {
+    // Signed links were renewed: swap them in without restarting a playing clip.
+    if (p.kind !== 'video' || e.img.paused) e.img.src = p.url;
+    if (p.kind === 'video' && p.poster_url) e.img.poster = p.poster_url;
+    e.url = p.url;
+  }
+  e.svg.setAttribute('viewBox', `0 0 1000 ${1000 * p.height / p.width}`);
+  e.svg.replaceChildren(...S.strokes.filter(s => s.photo_id === p.id).map(strokeEl));
+  e.notes.replaceChildren(...S.notes.filter(n => n.photo_id === p.id).map(stickyEl));
+  e.cap.textContent = p.caption || '';
+  const sm = document.createElement('small');
+  sm.textContent = `${p.author_name || 'someone'} · ${timeAgo(p.created_at)}`;
+  e.cap.append(sm);
+  e.root.classList.toggle('selected', S.selected === p.id);
+  e.root.querySelectorAll('.handle').forEach(h => h.remove());
+  if (S.selected === p.id) {
+    for (const [corner, l, t] of [['nw', 0, 0], ['ne', 100, 0], ['sw', 0, 100], ['se', 100, 100]]) {
+      const hd = document.createElement('div');
+      hd.className = `handle h-${corner}`;
+      hd.dataset.photo = p.id;
+      hd.style.left = `${l}%`; hd.style.top = `${t}%`;
+      e.root.append(hd);
+    }
+  }
+  placePhoto(p);
+}
+
+let renderQueued = false;
+function renderSoon() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; renderAll(); });
+}
+
+function renderAll() {
+  const sorted = [...S.photos].sort((a, b) => a.z - b.z);
+  const keep = new Set(sorted.map(p => p.id));
+  for (const [id, e] of photoEls) if (!keep.has(id)) { e.root.remove(); photoEls.delete(id); }
+  sorted.forEach((p, i) => { fillPhoto(p); photoEls.get(p.id).root.style.zIndex = String(i + 1); });
+  $('board-ink').replaceChildren(...S.strokes.filter(s => !s.photo_id).map(strokeEl));
+  $('board-notes').replaceChildren(...S.notes.filter(n => !n.photo_id).map(stickyEl));
+  $('empty').hidden = S.photos.length + S.notes.length + S.strokes.length > 0;
+  updateSelectionBar();
+  updateUndo();
+}
+
+// ---------------------------------------------------------------------------
+// Selecting a picture
+
+function select(id) {
+  if (S.selected === id) return;
+  const prev = S.selected;
+  S.selected = id;
+  for (const pid of [prev, id]) { const p = pid && photoById(pid); if (p) fillPhoto(p); }
+  updateSelectionBar();
+  showHint();
+}
+
+function updateSelectionBar() {
+  const p = S.selected && photoById(S.selected);
+  if (!p) { S.selected = null; $('photo-bar').hidden = true; return; }
+  $('photo-bar').hidden = false;
+  $('photo-bar-info').textContent = `${p.caption ? `“${p.caption}” · ` : ''}${p.author_name || 'someone'}`;
+  $('photo-delete').hidden = p.author_id !== me().id;
+}
+
+$('photo-delete').addEventListener('click', async () => {
+  const p = S.selected && photoById(S.selected);
+  if (!p || !confirm('Delete this picture with its notes and drawings?')) return;
+  try {
+    await api.deletePhoto(p);
+    S.photos = S.photos.filter(x => x.id !== p.id);
+    S.notes = S.notes.filter(n => n.photo_id !== p.id);
+    S.strokes = S.strokes.filter(s => s.photo_id !== p.id);
+    S.selected = null;
+    renderAll();
+    toast('Picture removed.');
+  } catch (err) { toast(err.message, 4000); }
+});
+
+// ---------------------------------------------------------------------------
+// Live moves: friends see a picture slide while it is dragged
+
+let liveTimer = null, livePending = null, liveLast = 0;
+function sendLive(msg) {
+  livePending = msg;
+  const wait = LIVE_EVERY_MS - (performance.now() - liveLast);
+  if (wait <= 0) flushLive();
+  else if (!liveTimer) liveTimer = setTimeout(flushLive, wait);
+}
+function flushLive() {
+  clearTimeout(liveTimer); liveTimer = null;
+  if (!livePending) return;
+  api.sendLive(livePending);
+  livePending = null; liveLast = performance.now();
+}
+function livePhoto(p) {
+  sendLive({ kind: 'photo', id: p.id, x: r1(p.x), y: r1(p.y), w: r1(p.w), rot: r1(p.rot), z: p.z, by: me().name });
+}
+
+const remoteTimers = new Map();
+function onLive(msg) {
+  if (!msg || msg.kind !== 'photo') return;
+  const p = photoById(msg.id);
+  if (!p || (g && g.photo === p && g.type !== 'pending')) return;   // I'm holding it myself
+  const zChanged = msg.z !== p.z;
+  Object.assign(p, { x: msg.x, y: msg.y, w: msg.w, rot: msg.rot, z: msg.z });
+  if (zChanged) renderAll(); else placePhoto(p);
+  const e = photoEls.get(p.id);
+  if (!e) return;
+  e.root.classList.add('remote');
+  e.root.dataset.mover = String(msg.by || 'Someone').slice(0, 40);
+  clearTimeout(remoteTimers.get(p.id));
+  remoteTimers.set(p.id, setTimeout(() => e.root.classList.remove('remote'), 900));
+}
+
+// ---------------------------------------------------------------------------
+// Touch, pen and mouse on the board
+
+const pointers = new Map();   // pointerId -> { x, y }
+let g = null;                 // the gesture in progress
+
+vp.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  try { vp.setPointerCapture(e.pointerId); } catch { /* fine */ }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  $('menu').hidden = true;
+  if (pointers.size === 2) { startPinch(e); return; }
+  if (pointers.size > 2) return;
+  startSingle(e);
+});
+vp.addEventListener('pointermove', e => {
+  const pt = pointers.get(e.pointerId);
+  if (!pt) return;
+  pt.x = e.clientX; pt.y = e.clientY;
+  if (g && (g.type === 'pinch' || g.type === 'photoPinch')) { movePinch(); return; }
+  if (!g || g.id !== e.pointerId) return;
+  moveSingle(e);
+});
+vp.addEventListener('pointerup', e => endPointer(e, false));
+vp.addEventListener('pointercancel', e => endPointer(e, true));
+
+function startSingle(e) {
+  const t = e.target;
+  const w = toWorld(e.clientX, e.clientY);
+  if (S.mode === 'draw') { startStroke(e, w); return; }
+  const handle = t.closest('.handle');
+  const noteEl = t.closest('.sticky');
+  const photoEl = t.closest('.photo');
+  g = {
+    type: 'pending', id: e.pointerId, sx: e.clientX, sy: e.clientY, w,
+    handle: handle ? { photo: photoById(handle.dataset.photo) } : null,
+    note: noteEl ? S.notes.find(n => n.id === noteEl.dataset.id) : null,
+    noteEl,
+    photo: photoEl ? photoById(photoEl.dataset.id) : null,
+  };
+}
+
+function moveSingle(e) {
+  const v = S.view;
+  if (g.type === 'draw') { extendStroke(e); return; }
+  if (g.type === 'pending') {
+    if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) <= SLOP) return;
+    beginDrag();
+  }
+  const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+  if (g.type === 'pan') {
+    v.tx = g.tx0 + dx; v.ty = g.ty0 + dy; applyView();
+  } else if (g.type === 'photo') {
+    g.photo.x = g.x0 + dx / v.scale; g.photo.y = g.y0 + dy / v.scale;
+    placePhoto(g.photo); livePhoto(g.photo);
+  } else if (g.type === 'resize') {
+    const p = g.photo, w = toWorld(e.clientX, e.clientY);
+    const { lx, ly } = worldToPhoto(p, w.x, w.y);
+    p.w = clamp(Math.max(2 * Math.abs(lx), 2 * Math.abs(ly) * p.width / p.height), MIN_W, MAX_W);
+    placePhoto(p); livePhoto(p);
+  } else if (g.type === 'note') {
+    const w = toWorld(e.clientX, e.clientY);
+    g.ax = w.x + g.offX; g.ay = w.y + g.offY;
+    g.noteEl.style.left = `${g.ax}px`; g.noteEl.style.top = `${g.ay}px`;
+  }
+}
+
+function beginDrag() {
+  const v = S.view;
+  const mine = x => x && x.author_id === me().id;
+  if (g.handle && g.handle.photo) {
+    g.type = 'resize'; g.photo = g.handle.photo; g.w0 = g.photo.w;
+    photoEls.get(g.photo.id).root.classList.add('moving');
+  } else if (g.note && mine(g.note) && S.mode !== 'draw') {
+    // Lift the note onto the board while it is carried, so it can land anywhere.
+    const n = g.note;
+    const anchor = n.photo_id ? photoToWorld(photoById(n.photo_id), n.x, n.y) : { x: n.x, y: n.y };
+    g.type = 'note'; g.offX = anchor.x - g.w.x; g.offY = anchor.y - g.w.y; g.ax = anchor.x; g.ay = anchor.y;
+    $('board-notes').append(g.noteEl);
+    g.noteEl.style.left = `${anchor.x}px`; g.noteEl.style.top = `${anchor.y}px`;
+    g.noteEl.classList.add('dragging');
+  } else if (g.photo && S.mode === 'move') {
+    g.type = 'photo'; g.x0 = g.photo.x; g.y0 = g.photo.y;
+    g.photo.z = Date.now();               // picking a picture up puts it on top
+    select(g.photo.id);
+    renderAll();
+    photoEls.get(g.photo.id).root.classList.add('moving');
+  } else {
+    g.type = 'pan'; g.tx0 = v.tx; g.ty0 = v.ty;
+  }
+  g.sx = g.sx; // keep start point: deltas are measured from where the finger went down
+}
+
+function startPinch(e) {
+  // A second finger: stop what the first one was doing.
+  const held = g && (g.type === 'photo' || g.type === 'pending') ? g.photo : null;
+  if (g && g.type === 'draw') cancelStroke();
+  if (g && (g.type === 'photo' || g.type === 'resize' || g.type === 'note')) finishDrag();
+  const [a, b] = [...pointers.values()];
+  const d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+  const a0 = Math.atan2(b.y - a.y, b.x - a.x);
+  const second = e.target.closest('.photo');
+  if (S.mode === 'move' && held && S.selected === held.id && second && second.dataset.id === held.id) {
+    g = { type: 'photoPinch', photo: held, d0, a0, w0: held.w, rot0: held.rot };
+    photoEls.get(held.id).root.classList.add('moving');
+    return;
+  }
+  const v = S.view, r = vpRect();
+  const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+  g = { type: 'pinch', d0, s0: v.scale, wx: (mx - v.tx) / v.scale, wy: (my - v.ty) / v.scale };
+}
+
+function movePinch() {
+  const [a, b] = [...pointers.values()];
+  if (!b) return;
+  const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+  if (g.type === 'photoPinch') {
+    const p = g.photo;
+    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+    p.w = clamp(g.w0 * d / g.d0, MIN_W, MAX_W);
+    p.rot = clamp(g.rot0 + (ang - g.a0) * 180 / Math.PI, -45, 45);
+    placePhoto(p); livePhoto(p);
+    return;
+  }
+  const v = S.view, r = vpRect();
+  const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+  v.scale = clamp(g.s0 * d / g.d0, MIN_SCALE, MAX_SCALE);
+  v.tx = mx - g.wx * v.scale; v.ty = my - g.wy * v.scale;
+  applyView();
+}
+
+function endPointer(e, cancelled) {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.delete(e.pointerId);
+  if (g && (g.type === 'pinch' || g.type === 'photoPinch')) {
+    if (g.type === 'photoPinch') savePhoto(g.photo, true);
+    // Carry on panning with the finger that is still down.
+    const rest = [...pointers.entries()][0];
+    g = rest ? { type: 'pan', id: rest[0], sx: rest[1].x, sy: rest[1].y, tx0: S.view.tx, ty0: S.view.ty } : null;
+    return;
+  }
+  if (!g || g.id !== e.pointerId) return;
+  if (g.type === 'draw') { if (cancelled) cancelStroke(); else finishStroke(); }
+  else if (g.type === 'pending') { if (!cancelled) tap(g, e); }
+  else finishDrag();
+  g = null;
+}
+
+function finishDrag() {
+  if (g.type === 'photo' || g.type === 'resize') savePhoto(g.photo, g.type === 'photo');
+  else if (g.type === 'note') dropNote();
+}
+
+async function savePhoto(p, withZ) {
+  const e = photoEls.get(p.id);
+  if (e) e.root.classList.remove('moving');
+  livePhoto(p); flushLive();
+  const fields = { x: r1(p.x), y: r1(p.y), w: r1(p.w), rot: r1(p.rot) };
+  if (withZ) fields.z = p.z;
+  try { await api.updatePhoto(p.id, fields); }
+  catch (err) { toast(`Couldn’t save the move: ${err.message}`, 4000); }
+}
+
+function tap(gest, e) {
+  if (gest.note) { openNoteSheet(gest.note); return; }
+  if (S.mode === 'note') {
+    const p = photoAt(gest.w.x, gest.w.y);
+    if (p) { const { u, v } = worldToPhoto(p, gest.w.x, gest.w.y); openNoteSheet(null, { photo_id: p.id, x: r4(u), y: r4(v) }); }
+    else openNoteSheet(null, { photo_id: null, x: r1(gest.w.x), y: r1(gest.w.y) });
+    return;
+  }
+  if (S.mode === 'move') {
+    select(gest.photo ? gest.photo.id : null);
+    if (gest.photo && gest.photo.kind === 'video' && !gest.handle) toggleVideo(gest.photo);
+  }
+}
+
+function toggleVideo(p) {
+  const v = photoEls.get(p.id) && photoEls.get(p.id).img;
+  if (!v) return;
+  if (v.paused) {
+    for (const [, e] of photoEls) if (e.img !== v && e.img.tagName === 'VIDEO') e.img.pause();
+    v.muted = false;
+    v.play().catch(() => { v.muted = true; v.play().catch(() => toast('This phone can’t play that clip.', 3500)); });
+  } else v.pause();
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+
+function startStroke(e, w) {
+  const p = photoAt(w.x, w.y);
+  const svg = p ? photoEls.get(p.id).svg : $('board-ink');
+  const stroke = {
+    photo_id: p ? p.id : null, color: S.inkColor,
+    width: p ? S.inkSize / S.view.scale / p.w : S.inkSize / S.view.scale,
+    points: [], author_id: me().id,
+  };
+  const path = strokeEl(stroke);
+  svg.append(path);
+  g = { type: 'draw', id: e.pointerId, stroke, photo: p, path, lastX: null, lastY: null };
+  addPoint(e.clientX, e.clientY);
+}
+
+function addPoint(cx, cy) {
+  if (g.lastX !== null && Math.hypot(cx - g.lastX, cy - g.lastY) < 1.5) return;
+  g.lastX = cx; g.lastY = cy;
+  const w = toWorld(cx, cy);
+  if (g.photo) { const { u, v } = worldToPhoto(g.photo, w.x, w.y); g.stroke.points.push([r4(u), r4(v)]); }
+  else g.stroke.points.push([r1(w.x), r1(w.y)]);
+}
+
+function extendStroke(e) {
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const ev of (evs.length ? evs : [e])) addPoint(ev.clientX, ev.clientY);
+  if (g.stroke.points.length >= 4000) return;
+  g.path.setAttribute('d', pathData(g.stroke.points, g.photo ? photoSvgPoint(g.photo) : boardSvgPoint));
+}
+
+function cancelStroke() { if (g && g.path) g.path.remove(); }
+
+async function finishStroke() {
+  const local = g.stroke;
+  local.points = local.points.slice(0, 4000);
+  S.strokes.push(local);
+  updateUndo();
+  $('empty').hidden = true;
+  const { photo_id, points, color, width } = local;
+  try {
+    const saved = await api.addStroke({ photo_id, points, color, width });
+    local.id = saved.id;
+  } catch (err) {
+    S.strokes = S.strokes.filter(x => x !== local);
+    renderSoon();
+    toast(`Couldn’t save that line: ${err.message}`, 4000);
+  }
+}
+
+function myLastStroke() {
+  const u = me();
+  for (let i = S.strokes.length - 1; i >= 0; i--) if (u && S.strokes[i].author_id === u.id) return S.strokes[i];
+  return null;
+}
+function updateUndo() { $('undo-btn').disabled = !myLastStroke(); }
+
+$('undo-btn').addEventListener('click', async () => {
+  const s = myLastStroke();
+  if (!s) return;
+  S.strokes = S.strokes.filter(x => x !== s);
+  renderAll();
+  if (!s.id) return;
+  try { await api.deleteStroke(s.id); }
+  catch (err) { S.strokes.push(s); renderAll(); toast(err.message, 4000); }
+});
+
+for (const color of INK_COLORS) {
+  const b = document.createElement('button');
+  b.style.background = color;
+  b.setAttribute('aria-label', `Pen colour ${color}`);
+  b.setAttribute('aria-pressed', String(color === S.inkColor));
+  b.addEventListener('click', () => {
+    S.inkColor = color;
+    for (const x of $('swatches').children) x.setAttribute('aria-pressed', String(x === b));
+  });
+  $('swatches').append(b);
+}
+INK_SIZES.forEach((size, i) => {
+  const b = document.createElement('button');
+  const dot = document.createElement('span');
+  dot.style.width = dot.style.height = `${5 + i * 6}px`;
+  b.append(dot);
+  b.setAttribute('aria-label', ['Thin pen', 'Medium pen', 'Thick pen'][i]);
+  b.setAttribute('aria-pressed', String(size === S.inkSize));
+  b.addEventListener('click', () => {
+    S.inkSize = size;
+    for (const x of $('sizes').children) x.setAttribute('aria-pressed', String(x === b));
+  });
+  $('sizes').append(b);
+});
+
+// ---------------------------------------------------------------------------
+// Modes
+
+const HINTS = {
+  move: 'Drag to look around · pinch to zoom · tap a picture to resize it, tap a video to play it',
+  selected: 'Drag the picture to move it · drag a corner or pinch it to resize',
+  note: 'Tap anywhere to stick a note',
+  draw: 'Draw with one finger · two fingers to move around',
+};
+let hintTimer;
+function showHint() {
+  const key = S.mode === 'move' && S.selected ? 'selected' : S.mode;
+  $('hint').textContent = HINTS[key];
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { $('hint').textContent = ''; }, 5000);
+}
+
+function setMode(mode) {
+  S.mode = mode;
+  vp.dataset.mode = mode;
+  for (const b of document.querySelectorAll('.mode[data-mode]')) {
+    const on = b.dataset.mode === mode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  $('draw-tools').hidden = mode !== 'draw';
+  if (mode !== 'move') select(null);
+  showHint();
+  updateUndo();
+}
+for (const b of document.querySelectorAll('.mode[data-mode]')) b.addEventListener('click', () => setMode(b.dataset.mode));
+
+// ---------------------------------------------------------------------------
+// Notes
+
+let noteTarget = null;   // { note } for an existing note, or { at } for a new one
+let noteColor = 'yellow';
+let noteSheetOpenedAt = 0;   // the finger-up that opens the sheet is followed by a click; ignore it
+
+for (const [name, hex] of Object.entries(NOTE_COLORS)) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.style.background = hex;
+  b.dataset.color = name;
+  b.setAttribute('aria-label', `${name} note`);
+  b.addEventListener('click', () => pickNoteColor(name));
+  $('note-colors').append(b);
+}
+function pickNoteColor(name) {
+  noteColor = name;
+  $('note-text').style.setProperty('--note-bg', NOTE_COLORS[name]);
+  for (const b of $('note-colors').children) b.setAttribute('aria-pressed', String(b.dataset.color === name));
+}
+
+function openNoteSheet(note, at) {
+  noteTarget = note ? { note } : { at };
+  const mine = !note || note.author_id === me().id;
+  const ta = $('note-text');
+  ta.value = note ? note.body : '';
+  ta.readOnly = !mine;
+  $('note-colors').hidden = !mine;
+  $('note-save').hidden = !mine;
+  $('note-save').textContent = note ? 'Save' : 'Pin note';
+  $('note-delete').hidden = !(note && mine);
+  $('note-cancel').textContent = mine ? 'Cancel' : 'Close';
+  $('note-author').textContent = note
+    ? `${note.author_name || 'someone'} · ${timeAgo(note.created_at || new Date().toISOString())}`
+    : (at.photo_id ? 'New note on this picture' : 'New note on the board');
+  pickNoteColor(note ? (note.color in NOTE_COLORS ? note.color : 'yellow') : noteColor);
+  $('note-sheet').hidden = false;
+  noteSheetOpenedAt = performance.now();
+  if (mine) setTimeout(() => ta.focus(), 50);
+}
+function closeNoteSheet() { $('note-sheet').hidden = true; noteTarget = null; $('note-text').blur(); }
+$('note-cancel').addEventListener('click', closeNoteSheet);
+$('note-sheet').addEventListener('click', e => {
+  if (e.target === $('note-sheet') && performance.now() - noteSheetOpenedAt > 450) closeNoteSheet();
+});
+
+$('note-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = $('note-text').value.trim();
+  if (!body || !noteTarget) return;
+  const btn = $('note-save');
+  busy(btn, true, 'Saving…');
+  try {
+    if (noteTarget.note) {
+      const n = noteTarget.note;
+      await api.updateNote(n.id, { body, color: noteColor });
+      n.body = body; n.color = noteColor;
+    } else {
+      const saved = await api.addNote({ ...noteTarget.at, body, color: noteColor });
+      if (!S.notes.some(n => n.id === saved.id)) S.notes.push(saved);
+    }
+    renderAll();
+    closeNoteSheet();
+  } catch (err) { toast(`Couldn’t save the note: ${err.message}`, 4000); }
+  finally { busy(btn, false); }
+});
+
+$('note-delete').addEventListener('click', async () => {
+  const n = noteTarget && noteTarget.note;
+  if (!n) return;
+  try {
+    await api.deleteNote(n.id);
+    S.notes = S.notes.filter(x => x.id !== n.id);
+    renderAll();
+    closeNoteSheet();
+  } catch (err) { toast(err.message, 4000); }
+});
+
+// A carried note lands on whatever picture is under it, or on the board.
+async function dropNote() {
+  const n = g.note, before = { photo_id: n.photo_id, x: n.x, y: n.y };
+  const p = photoAt(g.ax, g.ay);
+  if (p) { const { u, v } = worldToPhoto(p, g.ax, g.ay); Object.assign(n, { photo_id: p.id, x: r4(u), y: r4(v) }); }
+  else Object.assign(n, { photo_id: null, x: r1(g.ax), y: r1(g.ay) });
+  renderAll();
+  try { await api.updateNote(n.id, { photo_id: n.photo_id, x: n.x, y: n.y }); }
+  catch (err) { Object.assign(n, before); renderAll(); toast(`Couldn’t move the note: ${err.message}`, 4000); }
+}
+
+// ---------------------------------------------------------------------------
+// Pinning a new picture
+
+let pending = null;   // { media, width, height, previewUrl }
+
+$('file-input').addEventListener('change', async e => {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const isVideo = (file.type || '').startsWith('video/') || /\.(mov|mp4|m4v|webm)$/i.test(file.name);
+  try {
+    pending = isVideo ? await prepareVideo(file)
+      : await shrinkImage(file, api.mode === 'demo' ? 1000 : 1600, api.mode === 'demo' ? 0.7 : 0.85);
+    $('upload-preview').hidden = isVideo;
+    $('upload-video').hidden = !isVideo;
+    if (isVideo) $('upload-video').src = pending.previewUrl; else $('upload-preview').src = pending.previewUrl;
+    $('upload-caption').value = '';
+    $('upload-error').textContent = '';
+    $('upload-sheet').hidden = false;
+  } catch (err) { toast(err.message, 4500); }
+});
+
+function shrinkImage(file, maxSide, quality) {
+  return new Promise((resolve, reject) => {
+    const src = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(src);
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      c.toBlob(blob => {
+        if (!blob) { reject(new Error('Could not prepare that picture.')); return; }
+        resolve({
+          media: { blob, contentType: 'image/jpeg', ext: 'jpg', kind: 'image', poster: null },
+          width: w, height: h, previewUrl: URL.createObjectURL(blob),
+        });
+      }, 'image/jpeg', quality);
+    };
+    img.onerror = () => { URL.revokeObjectURL(src); reject(new Error('That file isn’t a picture this browser can open.')); };
+    img.src = src;
+  });
+}
+
+// Videos are uploaded as they are (phones already compress them). We read the
+// size and grab a still frame to show on the board before it plays.
+function prepareVideo(file) {
+  if (file.size > MAX_VIDEO_MB * 1024 * 1024) {
+    return Promise.reject(new Error(`That clip is ${Math.round(file.size / 1048576)} MB; the limit is ${MAX_VIDEO_MB} MB. Try a shorter clip.`));
+  }
+  const ext = (file.name.match(/\.([a-z0-9]+)$/i) || [, 'mp4'])[1].toLowerCase();
+  const contentType = file.type || (ext === 'mov' ? 'video/quicktime' : ext === 'webm' ? 'video/webm' : 'video/mp4');
+  const previewUrl = URL.createObjectURL(file);
+  return new Promise(resolve => {
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    let done = false;
+    const finish = poster => {
+      if (done) return;
+      done = true;
+      resolve({
+        media: { blob: file, contentType, ext, kind: 'video', poster },
+        width: v.videoWidth || 1280, height: v.videoHeight || 720, previewUrl,
+      });
+    };
+    v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); });
+    v.addEventListener('seeked', () => {
+      try {
+        const scale = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale);
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        c.toBlob(b => finish(b), 'image/jpeg', 0.8);
+      } catch { finish(null); }
+    });
+    v.addEventListener('error', () => finish(null));   // still upload it; some phones can play what this browser can't
+    setTimeout(() => finish(null), 6000);
+    v.src = previewUrl;
+  });
+}
+
+function closeUpload() {
+  $('upload-sheet').hidden = true;
+  $('upload-video').pause();
+  $('upload-video').removeAttribute('src');
+  if (pending) URL.revokeObjectURL(pending.previewUrl);
+  pending = null;
+}
+$('upload-cancel').addEventListener('click', closeUpload);
+$('upload-sheet').addEventListener('click', e => { if (e.target === $('upload-sheet')) closeUpload(); });
+
+$('upload-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!pending) return;
+  const btn = $('upload-go');
+  busy(btn, true, pending.media.kind === 'video' ? 'Uploading video…' : 'Pinning…');
+  try {
+    // Pin it in the middle of what you're looking at, a little askew.
+    const r = vpRect();
+    const c = toWorld(r.left + r.width / 2, r.top + r.height / 2 - 20);
+    const w = Math.min(r.width * 0.6, 340) / S.view.scale;
+    const jitter = () => (Math.random() - 0.5) * 60 / S.view.scale;
+    const row = await api.uploadPhoto(pending.media, {
+      caption: $('upload-caption').value.trim(), width: pending.width, height: pending.height,
+      x: r1(c.x + jitter()), y: r1(c.y + jitter()), w: r1(clamp(w, MIN_W, MAX_W)),
+      rot: r1((Math.random() - 0.5) * 8),
+    });
+    if (!photoById(row.id)) S.photos.push(row);
+    closeUpload();
+    setMode('move');
+    S.selected = row.id;
+    renderAll();
+    showHint();
+    toast('Pinned!');
+  } catch (err) { $('upload-error').textContent = err.message; }
+  finally { busy(btn, false); }
+});
+
+// ---------------------------------------------------------------------------
+// Loading and saved changes from friends
+
+async function loadBoard(first) {
+  try {
+    const d = await api.loadBoard();
+    S.photos = d.photos; S.notes = d.notes; S.strokes = d.strokes; S.loadedAt = Date.now();
+    renderAll();
+    if (first) {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem('pinboard-view') || 'null'); } catch { /* fine */ }
+      if (saved && Number.isFinite(saved.scale)) { S.view = saved; applyView(); } else fitAll();
+    }
+  } catch (err) { toast(`Couldn’t load the board: ${err.message}`, 4000); }
+}
+
+// Links to private pictures expire, so refresh after a long time away.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && me() && !$('screen-board').hidden
+      && Date.now() - S.loadedAt > 4 * 60 * 60 * 1000) loadBoard(false);
+});
+
+const busyIds = () => new Set(g && g.photo && g.type !== 'pending' ? [g.photo.id] : []);
+
+async function onChange(table, type, row, old) {
+  if (table === 'photos') {
+    if (type === 'DELETE') {
+      S.photos = S.photos.filter(p => p.id !== old.id);
+      S.notes = S.notes.filter(n => n.photo_id !== old.id);
+      S.strokes = S.strokes.filter(s => s.photo_id !== old.id);
+    } else if (type === 'INSERT') {
+      if (photoById(row.id)) return;
+      const full = await api.getPhoto(row.id);
+      if (full && !photoById(full.id)) S.photos.push(full);
+    } else {
+      const p = photoById(row.id);
+      if (!p || busyIds().has(p.id)) return;
+      const { url, ...rest } = row;
+      Object.assign(p, rest);
+    }
+  } else if (table === 'notes') {
+    if (type === 'DELETE') S.notes = S.notes.filter(n => n.id !== old.id);
+    else {
+      if (g && g.type === 'note' && g.note.id === row.id) return;
+      const n = S.notes.find(x => x.id === row.id);
+      if (n) Object.assign(n, row); else S.notes.push(row);
+    }
+  } else if (table === 'strokes') {
+    if (type === 'DELETE') S.strokes = S.strokes.filter(s => s.id !== old.id);
+    else if (!S.strokes.some(s => s.id === row.id)) {
+      // our own new line may still be waiting for its id; don't draw it twice
+      const mine = S.strokes.find(s => !s.id && s.author_id === row.author_id
+        && JSON.stringify(s.points) === JSON.stringify(row.points));
+      if (mine) mine.id = row.id; else S.strokes.push(row);
+    }
+  }
+  renderSoon();
+}
 
 // ---------------------------------------------------------------------------
 // Start-up and sign-in
@@ -59,7 +963,7 @@ async function boot() {
   for (const el of document.querySelectorAll('.board-title')) el.textContent = BOARD_TITLE;
   try {
     api = await createBackend();
-  } catch (e) {
+  } catch {
     show('screen-login');
     $('login-error').textContent = 'Could not reach the board. Check your connection and reload.';
     return;
@@ -80,26 +984,26 @@ async function boot() {
 
 function route() {
   const u = me();
-  if (!u) { closeViewer(); show('screen-login'); return; }
+  if (!u) { show('screen-login'); return; }
   if (api.needsPassword) { show('screen-setpw'); return; }
   if (!u.name) { $('name-input').value = ''; show('screen-name'); return; }
   show('screen-board');
-  loadBoard();
+  setMode('move');
+  loadBoard(true);
   unsubscribe();
-  unsubscribe = api.subscribe(onLiveChange);
+  unsubscribe = api.subscribe(onChange, onLive);
 }
 
 $('login-form').addEventListener('submit', async e => {
   e.preventDefault();
-  const btn = e.submitter || $('login-form').querySelector('.primary');
+  const btn = $('login-form').querySelector('.primary');
   $('login-error').textContent = '';
   busy(btn, true, 'Signing in…');
   try {
     await api.signIn($('login-email').value.trim(), $('login-password').value);
     route();
-  } catch (err) {
-    $('login-error').textContent = err.message;
-  } finally { busy(btn, false); }
+  } catch (err) { $('login-error').textContent = err.message; }
+  finally { busy(btn, false); }
 });
 
 $('forgot-btn').addEventListener('click', async () => {
@@ -135,9 +1039,6 @@ $('name-form').addEventListener('submit', async e => {
   finally { busy(btn, false); }
 });
 
-// ---------------------------------------------------------------------------
-// Menu
-
 $('menu-btn').addEventListener('click', e => {
   e.stopPropagation();
   const m = $('menu');
@@ -146,12 +1047,8 @@ $('menu-btn').addEventListener('click', e => {
   $('menu-who').textContent = u ? `Signed in as ${u.name}${u.email ? ` (${u.email})` : ''}` : '';
 });
 document.addEventListener('click', e => { if (!$('menu').contains(e.target)) $('menu').hidden = true; });
-$('rename-btn').addEventListener('click', () => {
-  $('menu').hidden = true;
-  $('name-input').value = me().name;
-  show('screen-name');
-});
-$('refresh-btn').addEventListener('click', () => { $('menu').hidden = true; loadBoard(); });
+$('rename-btn').addEventListener('click', () => { $('menu').hidden = true; $('name-input').value = me().name; show('screen-name'); });
+$('refresh-btn').addEventListener('click', () => { $('menu').hidden = true; loadBoard(false); });
 $('signout-btn').addEventListener('click', async () => {
   $('menu').hidden = true;
   unsubscribe();
@@ -159,543 +1056,6 @@ $('signout-btn').addEventListener('click', async () => {
   route();
 });
 
-// ---------------------------------------------------------------------------
-// The board
+window.addEventListener('resize', () => applyView());
 
-async function loadBoard() {
-  try {
-    photos = await api.listPhotos();
-    photosLoadedAt = Date.now();
-    renderBoard();
-  } catch (err) { toast(`Couldn’t load the board: ${err.message}`, 4000); }
-}
-
-function renderBoard() {
-  const grid = $('grid');
-  grid.textContent = '';
-  $('empty').hidden = photos.length > 0;
-  for (const p of photos) {
-    const card = document.createElement('button');
-    card.className = 'polaroid';
-    card.style.setProperty('--tilt', `${tiltFor(p.id)}deg`);
-    card.setAttribute('aria-label', `Open picture${p.caption ? `: ${p.caption}` : ''}`);
-
-    const pin = document.createElement('div');
-    pin.className = 'pin';
-    const img = document.createElement('img');
-    img.src = p.url; img.alt = p.caption || 'Pinned picture'; img.loading = 'lazy';
-    const cap = document.createElement('div');
-    cap.className = 'cap'; cap.textContent = p.caption || ' ';
-    const by = document.createElement('div');
-    by.className = 'by'; by.textContent = `${p.author_name || 'someone'} · ${timeAgo(p.created_at)}`;
-    card.append(pin, img, cap, by);
-    if (p.noteCount) {
-      const b = document.createElement('div');
-      b.className = 'badge';
-      b.textContent = `${p.noteCount} note${p.noteCount === 1 ? '' : 's'}`;
-      card.append(b);
-    }
-    card.addEventListener('click', () => openViewer(p));
-    grid.append(card);
-  }
-}
-
-// Signed links to private photos expire, so refresh when coming back later.
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && me() && !$('screen-board').hidden
-      && Date.now() - photosLoadedAt > 60 * 60 * 1000) loadBoard();
-});
-
-// ---------------------------------------------------------------------------
-// Pinning a new picture
-
-let pending = null;   // { blob, width, height, previewUrl }
-
-$('file-input').addEventListener('change', async e => {
-  const file = e.target.files && e.target.files[0];
-  e.target.value = '';
-  if (!file) return;
-  try {
-    pending = await shrinkImage(file, api.mode === 'demo' ? 1000 : 1600, api.mode === 'demo' ? 0.7 : 0.85);
-    $('upload-preview').src = pending.previewUrl;
-    $('upload-caption').value = '';
-    $('upload-error').textContent = '';
-    $('upload-sheet').hidden = false;
-  } catch (err) { toast(err.message, 4000); }
-});
-
-function shrinkImage(file, maxSide, quality) {
-  return new Promise((resolve, reject) => {
-    const src = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(src);
-      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-      const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
-      const c = document.createElement('canvas');
-      c.width = w; c.height = h;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);   // transparent PNGs get a white back
-      ctx.drawImage(img, 0, 0, w, h);
-      c.toBlob(blob => {
-        if (!blob) { reject(new Error('Could not prepare that picture.')); return; }
-        resolve({ blob, width: w, height: h, previewUrl: URL.createObjectURL(blob) });
-      }, 'image/jpeg', quality);
-    };
-    img.onerror = () => { URL.revokeObjectURL(src); reject(new Error('That file isn’t a picture this browser can open.')); };
-    img.src = src;
-  });
-}
-
-function closeUpload() {
-  $('upload-sheet').hidden = true;
-  if (pending) URL.revokeObjectURL(pending.previewUrl);
-  pending = null;
-}
-$('upload-cancel').addEventListener('click', closeUpload);
-$('upload-sheet').addEventListener('click', e => { if (e.target === $('upload-sheet')) closeUpload(); });
-
-$('upload-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  if (!pending) return;
-  const btn = $('upload-go');
-  busy(btn, true, 'Pinning…');
-  try {
-    await api.uploadPhoto(pending.blob, {
-      caption: $('upload-caption').value.trim(), width: pending.width, height: pending.height,
-    });
-    closeUpload();
-    await loadBoard();
-    toast('Pinned!');
-  } catch (err) { $('upload-error').textContent = err.message; }
-  finally { busy(btn, false); }
-});
-
-// ---------------------------------------------------------------------------
-// Viewer: looking, notes and drawing
-
-const view = {
-  photo: null, notes: [], strokes: [], mode: 'look',
-  inkColor: INK_COLORS[0], inkSize: INK_SIZES[1],
-  w: 0, h: 0, myStrokeIds: [],
-};
-
-async function openViewer(photo) {
-  view.photo = photo;
-  view.notes = []; view.strokes = []; view.myStrokeIds = [];
-  $('viewer-caption').textContent = photo.caption || 'Untitled';
-  $('viewer-meta').textContent = `Pinned by ${photo.author_name || 'someone'} · ${timeAgo(photo.created_at)}`;
-  $('viewer-delete').hidden = photo.author_id !== me().id;
-  $('notes-layer').textContent = '';
-  setMode('look');
-  $('viewer').hidden = false;
-  history.pushState({ viewer: true }, '');
-
-  const img = $('viewer-img');
-  img.src = photo.url;
-  img.alt = photo.caption || 'Pinned picture';
-  await (img.complete && img.naturalWidth ? Promise.resolve() : new Promise(r => { img.onload = img.onerror = r; }));
-  if (view.photo !== photo) return;
-  layoutStage();
-  try {
-    const d = await api.loadDetail(photo.id);
-    if (view.photo !== photo) return;
-    view.notes = d.notes; view.strokes = d.strokes;
-    renderNotes(); drawInk();
-  } catch (err) { toast(`Couldn’t load notes: ${err.message}`, 4000); }
-}
-
-function closeViewer(fromHistory) {
-  if ($('viewer').hidden) return;
-  $('viewer').hidden = true;
-  $('note-sheet').hidden = true;
-  const changed = view.photo;
-  view.photo = null;
-  if (!fromHistory && history.state && history.state.viewer) history.back();
-  if (changed) {
-    // keep the note count badge up to date without a full reload
-    const p = photos.find(x => x.id === changed.id);
-    if (p) { p.noteCount = view.notes.length; renderBoard(); }
-  }
-}
-$('viewer-close').addEventListener('click', () => closeViewer());
-// Android back button / iOS swipe-back closes the picture instead of leaving the site.
-window.addEventListener('popstate', () => closeViewer(true));
-
-$('viewer-delete').addEventListener('click', async () => {
-  const p = view.photo;
-  if (!p || !confirm('Delete this picture with all its notes and drawings?')) return;
-  try {
-    await api.deletePhoto(p);
-    photos = photos.filter(x => x.id !== p.id);
-    closeViewer();
-    renderBoard();
-    toast('Picture removed.');
-  } catch (err) { toast(err.message, 4000); }
-});
-
-function layoutStage() {
-  const img = $('viewer-img');
-  const wrap = $('stage-wrap');
-  const nw = img.naturalWidth || view.photo.width || 4, nh = img.naturalHeight || view.photo.height || 3;
-  const availW = wrap.clientWidth - 20, availH = wrap.clientHeight - 12;
-  const scale = Math.min(availW / nw, availH / nh);
-  view.w = Math.max(1, Math.floor(nw * scale));
-  view.h = Math.max(1, Math.floor(nh * scale));
-  const stage = $('stage');
-  stage.style.width = `${view.w}px`;
-  stage.style.height = `${view.h}px`;
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const c = $('ink');
-  c.width = Math.round(view.w * dpr);
-  c.height = Math.round(view.h * dpr);
-  c.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
-  drawInk();
-}
-window.addEventListener('resize', () => { if (view.photo) layoutStage(); });
-
-// --- modes
-const HINTS = {
-  look: 'Tap a note to read it.',
-  note: 'Tap the picture to pin a note. Drag your own notes to move them.',
-  draw: 'Draw with your finger.',
-};
-function setMode(mode) {
-  view.mode = mode;
-  $('viewer').dataset.mode = mode;
-  for (const b of document.querySelectorAll('.mode')) {
-    const on = b.dataset.mode === mode;
-    b.classList.toggle('active', on);
-    b.setAttribute('aria-selected', String(on));
-  }
-  $('draw-tools').hidden = mode !== 'draw';
-  $('hint').textContent = HINTS[mode];
-  if (view.photo) requestAnimationFrame(layoutStage);   // toolbar height changes the space
-  updateUndo();
-}
-for (const b of document.querySelectorAll('.mode')) b.addEventListener('click', () => setMode(b.dataset.mode));
-
-// --- drawing tools
-for (const color of INK_COLORS) {
-  const b = document.createElement('button');
-  b.style.background = color;
-  b.setAttribute('aria-label', `Pen colour ${color}`);
-  b.setAttribute('aria-pressed', String(color === view.inkColor));
-  b.addEventListener('click', () => {
-    view.inkColor = color;
-    for (const x of $('swatches').children) x.setAttribute('aria-pressed', String(x === b));
-  });
-  $('swatches').append(b);
-}
-INK_SIZES.forEach((size, i) => {
-  const b = document.createElement('button');
-  const dot = document.createElement('span');
-  dot.style.width = dot.style.height = `${6 + i * 6}px`;
-  b.append(dot);
-  b.setAttribute('aria-label', ['Thin pen', 'Medium pen', 'Thick pen'][i]);
-  b.setAttribute('aria-pressed', String(size === view.inkSize));
-  b.addEventListener('click', () => {
-    view.inkSize = size;
-    for (const x of $('sizes').children) x.setAttribute('aria-pressed', String(x === b));
-  });
-  $('sizes').append(b);
-});
-
-function myLastStroke() {
-  const mine = view.strokes.filter(s => s.author_id === me().id);
-  return mine[mine.length - 1];
-}
-function updateUndo() { $('undo-btn').disabled = !myLastStroke(); }
-
-$('undo-btn').addEventListener('click', async () => {
-  const s = myLastStroke();
-  if (!s) return;
-  view.strokes = view.strokes.filter(x => x !== s);
-  drawInk(); updateUndo();
-  if (s.id) {
-    try { await api.deleteStroke(s.id); }
-    catch (err) { view.strokes.push(s); drawInk(); updateUndo(); toast(err.message, 4000); }
-  }
-});
-
-function strokePath(ctx, s) {
-  const pts = s.points;
-  if (!pts.length) return;
-  ctx.strokeStyle = s.color;
-  ctx.fillStyle = s.color;
-  ctx.lineWidth = Math.max(1, s.width * view.w);
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const X = p => p[0] * view.w, Y = p => p[1] * view.h;
-  if (pts.length === 1) {
-    ctx.beginPath();
-    ctx.arc(X(pts[0]), Y(pts[0]), ctx.lineWidth / 2, 0, Math.PI * 2);
-    ctx.fill();
-    return;
-  }
-  ctx.beginPath();
-  ctx.moveTo(X(pts[0]), Y(pts[0]));
-  for (let i = 1; i < pts.length - 1; i++) {
-    const mx = (X(pts[i]) + X(pts[i + 1])) / 2, my = (Y(pts[i]) + Y(pts[i + 1])) / 2;
-    ctx.quadraticCurveTo(X(pts[i]), Y(pts[i]), mx, my);
-  }
-  const last = pts[pts.length - 1];
-  ctx.lineTo(X(last), Y(last));
-  ctx.stroke();
-}
-
-let live = null;   // the line being drawn right now
-function drawInk() {
-  const ctx = $('ink').getContext('2d');
-  ctx.clearRect(0, 0, view.w, view.h);
-  for (const s of view.strokes) strokePath(ctx, s);
-  if (live) strokePath(ctx, live);
-}
-
-function stagePoint(e) {
-  const r = $('stage').getBoundingClientRect();
-  return [
-    Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
-    Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
-  ];
-}
-const round4 = v => Math.round(v * 10000) / 10000;
-
-const stage = $('stage');
-let tapStart = null;
-
-stage.addEventListener('pointerdown', e => {
-  if (e.target.closest('.sticky')) return;
-  if (view.mode === 'draw') {
-    if (live) return;                       // ignore a second finger
-    e.preventDefault();
-    stage.setPointerCapture(e.pointerId);
-    live = { pointerId: e.pointerId, points: [stagePoint(e)], color: view.inkColor, width: view.inkSize };
-    drawInk();
-  } else if (view.mode === 'note') {
-    tapStart = { x: e.clientX, y: e.clientY, id: e.pointerId };
-  }
-});
-
-stage.addEventListener('pointermove', e => {
-  if (!live || e.pointerId !== live.pointerId) return;
-  const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
-  for (const ev of (events.length ? events : [e])) {
-    const p = stagePoint(ev);
-    const prev = live.points[live.points.length - 1];
-    if (Math.hypot((p[0] - prev[0]) * view.w, (p[1] - prev[1]) * view.h) >= 1.5) live.points.push(p);
-  }
-  drawInk();
-});
-
-async function finishStroke(e) {
-  if (!live || e.pointerId !== live.pointerId) return;
-  const s = live;
-  live = null;
-  const stroke = {
-    photo_id: view.photo.id,
-    points: s.points.slice(0, 4000).map(p => [round4(p[0]), round4(p[1])]),
-    color: s.color, width: s.width,
-  };
-  const local = { ...stroke, author_id: me().id };
-  view.strokes.push(local);
-  drawInk(); updateUndo();
-  try {
-    const saved = await api.addStroke(stroke);
-    local.id = saved.id;
-  } catch (err) {
-    view.strokes = view.strokes.filter(x => x !== local);
-    drawInk(); updateUndo();
-    toast(`Couldn’t save that line: ${err.message}`, 4000);
-  }
-}
-stage.addEventListener('pointerup', finishStroke);
-stage.addEventListener('pointercancel', e => { if (live && e.pointerId === live.pointerId) { live = null; drawInk(); } });
-
-stage.addEventListener('pointerup', e => {
-  if (view.mode !== 'note' || !tapStart || tapStart.id !== e.pointerId) return;
-  const moved = Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y);
-  tapStart = null;
-  if (moved > MOVE_SLOP || e.target.closest('.sticky')) return;
-  const [x, y] = stagePoint(e);
-  openNoteSheet(null, { x, y });
-});
-
-// --- notes on the picture
-function renderNotes() {
-  const layer = $('notes-layer');
-  layer.textContent = '';
-  for (const n of view.notes) layer.append(stickyEl(n));
-}
-
-function stickyEl(n) {
-  const el = document.createElement('button');
-  el.className = 'sticky';
-  el.dataset.id = n.id || '';
-  el.textContent = n.body;
-  el.style.left = `${n.x * 100}%`;
-  el.style.top = `${n.y * 100}%`;
-  el.style.background = NOTE_COLORS[n.color] || NOTE_COLORS.yellow;
-  el.style.setProperty('--tilt', `${tiltFor(n.id || n.body, 5)}deg`);
-  el.setAttribute('aria-label', `Note from ${n.author_name || 'someone'}: ${n.body}`);
-  attachNoteGestures(el, n);
-  return el;
-}
-
-function attachNoteGestures(el, n) {
-  let start = null, dragging = false;
-  el.addEventListener('pointerdown', e => {
-    if (view.mode === 'draw') return;
-    e.stopPropagation();
-    start = { x: e.clientX, y: e.clientY, nx: n.x, ny: n.y, id: e.pointerId };
-    dragging = false;
-    el.setPointerCapture(e.pointerId);
-  });
-  el.addEventListener('pointermove', e => {
-    if (!start || e.pointerId !== start.id) return;
-    const dx = e.clientX - start.x, dy = e.clientY - start.y;
-    const mine = n.author_id === me().id;
-    if (!dragging && mine && view.mode === 'note' && Math.hypot(dx, dy) > MOVE_SLOP) {
-      dragging = true; el.classList.add('dragging');
-    }
-    if (dragging) {
-      n.x = Math.min(1, Math.max(0, start.nx + dx / view.w));
-      n.y = Math.min(1, Math.max(0, start.ny + dy / view.h));
-      el.style.left = `${n.x * 100}%`;
-      el.style.top = `${n.y * 100}%`;
-    }
-  });
-  const end = async e => {
-    if (!start || e.pointerId !== start.id) return;
-    const s = start;
-    start = null;
-    if (!dragging) {
-      if (e.type === 'pointerup') openNoteSheet(n);
-      return;
-    }
-    dragging = false;
-    el.classList.remove('dragging');
-    if (!n.id) return;
-    try { await api.updateNote(n.id, { x: round4(n.x), y: round4(n.y) }); }
-    catch (err) {
-      n.x = s.nx; n.y = s.ny;
-      el.style.left = `${n.x * 100}%`; el.style.top = `${n.y * 100}%`;
-      toast(`Couldn’t move the note: ${err.message}`, 4000);
-    }
-  };
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
-  // Keyboard users: Enter/Space fires click without pointer events.
-  el.addEventListener('click', e => { if (e.detail === 0) openNoteSheet(n); });
-}
-
-// --- the note sheet (write a new note, or read / edit / delete one)
-let noteTarget = null;   // { note } for an existing note, or { at: {x,y} } for a new one
-let noteColor = 'yellow';
-let noteSheetOpenedAt = 0;   // the finger-up that opens the sheet is followed by a click; ignore it
-
-for (const [name, hex] of Object.entries(NOTE_COLORS)) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.style.background = hex;
-  b.dataset.color = name;
-  b.setAttribute('aria-label', `${name} note`);
-  b.addEventListener('click', () => pickNoteColor(name));
-  $('note-colors').append(b);
-}
-function pickNoteColor(name) {
-  noteColor = name;
-  $('note-text').style.setProperty('--note-bg', NOTE_COLORS[name]);
-  for (const b of $('note-colors').children) b.setAttribute('aria-pressed', String(b.dataset.color === name));
-}
-
-function openNoteSheet(note, at) {
-  noteTarget = note ? { note } : { at };
-  const mine = !note || note.author_id === me().id;
-  const ta = $('note-text');
-  ta.value = note ? note.body : '';
-  ta.readOnly = !mine;
-  $('note-colors').hidden = !mine;
-  $('note-save').hidden = !mine;
-  $('note-save').textContent = note ? 'Save' : 'Pin note';
-  $('note-delete').hidden = !(note && mine);
-  $('note-cancel').textContent = mine ? 'Cancel' : 'Close';
-  $('note-author').textContent = note
-    ? `${note.author_name || 'someone'} · ${timeAgo(note.created_at || new Date().toISOString())}` : 'New note';
-  pickNoteColor(note ? (note.color in NOTE_COLORS ? note.color : 'yellow') : noteColor);
-  $('note-sheet').hidden = false;
-  noteSheetOpenedAt = performance.now();
-  if (mine) setTimeout(() => ta.focus(), 50);
-}
-function closeNoteSheet() { $('note-sheet').hidden = true; noteTarget = null; $('note-text').blur(); }
-$('note-cancel').addEventListener('click', closeNoteSheet);
-$('note-sheet').addEventListener('click', e => {
-  if (e.target === $('note-sheet') && performance.now() - noteSheetOpenedAt > 450) closeNoteSheet();
-});
-
-$('note-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  const body = $('note-text').value.trim();
-  if (!body || !noteTarget || !view.photo) return;
-  const btn = $('note-save');
-  busy(btn, true, 'Saving…');
-  try {
-    if (noteTarget.note) {
-      const n = noteTarget.note;
-      await api.updateNote(n.id, { body, color: noteColor });
-      n.body = body; n.color = noteColor;
-    } else {
-      const saved = await api.addNote({
-        photo_id: view.photo.id, x: round4(noteTarget.at.x), y: round4(noteTarget.at.y), body, color: noteColor,
-      });
-      if (!view.notes.some(n => n.id === saved.id)) view.notes.push(saved);
-    }
-    renderNotes();
-    closeNoteSheet();
-  } catch (err) { toast(`Couldn’t save the note: ${err.message}`, 4000); }
-  finally { busy(btn, false); }
-});
-
-$('note-delete').addEventListener('click', async () => {
-  const n = noteTarget && noteTarget.note;
-  if (!n) return;
-  try {
-    await api.deleteNote(n.id);
-    view.notes = view.notes.filter(x => x.id !== n.id);
-    renderNotes();
-    closeNoteSheet();
-  } catch (err) { toast(err.message, 4000); }
-});
-
-// ---------------------------------------------------------------------------
-// Live updates from friends
-
-let boardReloadTimer;
-function onLiveChange(table, type, row, old) {
-  if (table === 'photos') {
-    clearTimeout(boardReloadTimer);
-    boardReloadTimer = setTimeout(loadBoard, 600);
-    return;
-  }
-  const photo = view.photo;
-  if (table === 'notes') {
-    if (!photo) { clearTimeout(boardReloadTimer); boardReloadTimer = setTimeout(loadBoard, 1500); return; }
-    if (type === 'DELETE') view.notes = view.notes.filter(n => n.id !== old.id);
-    else if (row.photo_id === photo.id) {
-      const i = view.notes.findIndex(n => n.id === row.id);
-      if (i >= 0) Object.assign(view.notes[i], row); else view.notes.push(row);
-    } else return;
-    if ($('note-sheet').hidden) renderNotes();
-  } else if (table === 'strokes' && photo) {
-    if (type === 'DELETE') view.strokes = view.strokes.filter(s => s.id !== old.id);
-    else if (row.photo_id === photo.id && !view.strokes.some(s => s.id === row.id)) {
-      // our own new line may still be waiting for its id; don't draw it twice
-      const pendingMine = view.strokes.find(s => !s.id && s.author_id === row.author_id
-        && JSON.stringify(s.points) === JSON.stringify(row.points));
-      if (pendingMine) pendingMine.id = row.id; else view.strokes.push(row);
-    } else return;
-    drawInk(); updateUndo();
-  }
-}
-
-// ---------------------------------------------------------------------------
 boot();

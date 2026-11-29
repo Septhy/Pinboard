@@ -1,28 +1,42 @@
 -- Pinboard database setup.
 -- Paste this whole file into Supabase: SQL Editor -> New query -> Run.
 -- Everything is private: only signed-in members can see or add anything,
--- and people can only change or delete what they made themselves.
+-- Anyone in the group can move and resize pictures; people can only edit or
+-- delete their own pictures, notes and lines.
+--
+-- Board coordinates: the board is one large surface measured in "board
+-- pixels" (what you see at 100% zoom). Notes and lines drawn on a picture
+-- belong to that picture and use positions relative to it, so they move and
+-- resize with it.
 
 create extension if not exists pgcrypto;
 
--- Photos pinned to the board ------------------------------------------------
+-- Pictures and video clips pinned on the board -------------------------------
 create table if not exists public.photos (
   id          uuid primary key default gen_random_uuid(),
+  kind        text not null default 'image' check (kind in ('image', 'video')),
   path        text not null,                 -- file path in the "photos" bucket
+  poster_path text,                          -- still frame shown before a video plays
   caption     text not null default '' check (char_length(caption) <= 200),
-  width       int,
-  height      int,
+  width       int  not null check (width  > 0),   -- picture / video size in pixels
+  height      int  not null check (height > 0),
+  x           real not null default 0 check (abs(x) < 1000000),  -- centre on the board
+  y           real not null default 0 check (abs(y) < 1000000),
+  w           real not null default 300 check (w between 40 and 6000),  -- shown width on the board
+  rot         real not null default 0 check (rot between -45 and 45),   -- tilt in degrees
+  z           double precision not null default (extract(epoch from now()) * 1000),  -- stacking order
   author_id   uuid not null default auth.uid() references auth.users on delete cascade,
   author_name text not null default '' check (char_length(author_name) <= 40),
   created_at  timestamptz not null default now()
 );
 
--- Sticky notes pinned onto a photo -----------------------------------------
+-- Sticky notes: on a picture (photo_id set, x/y from 0 to 1 across it)
+-- or straight on the board (photo_id null, x/y in board pixels) -------------
 create table if not exists public.notes (
   id          uuid primary key default gen_random_uuid(),
-  photo_id    uuid not null references public.photos on delete cascade,
-  x           real not null check (x >= 0 and x <= 1),   -- position as a fraction of the photo
-  y           real not null check (y >= 0 and y <= 1),
+  photo_id    uuid references public.photos on delete cascade,
+  x           real not null check (abs(x) < 1000000),
+  y           real not null check (abs(y) < 1000000),
   body        text not null check (char_length(body) between 1 and 500),
   color       text not null default 'yellow' check (char_length(color) <= 20),
   author_id   uuid not null default auth.uid() references auth.users on delete cascade,
@@ -30,22 +44,23 @@ create table if not exists public.notes (
   created_at  timestamptz not null default now()
 );
 
--- Pen strokes drawn on a photo ---------------------------------------------
+-- Pen lines: on a picture (points and width as fractions of it)
+-- or on the board (board pixels) ---------------------------------------------
 create table if not exists public.strokes (
   id          uuid primary key default gen_random_uuid(),
-  photo_id    uuid not null references public.photos on delete cascade,
-  points      jsonb not null,                -- [[x,y],...] as fractions of the photo
+  photo_id    uuid references public.photos on delete cascade,
+  points      jsonb not null,                -- [[x,y],...]
   color       text not null check (char_length(color) <= 20),
-  width       real not null check (width > 0 and width < 0.2),
+  width       real not null check (width > 0 and width < 1000),
   author_id   uuid not null default auth.uid() references auth.users on delete cascade,
   created_at  timestamptz not null default now(),
-  check (jsonb_typeof(points) = 'array' and jsonb_array_length(points) <= 4000)
+  check (jsonb_typeof(points) = 'array' and jsonb_array_length(points) between 1 and 4000)
 );
 
 create index if not exists notes_photo_idx   on public.notes (photo_id);
 create index if not exists strokes_photo_idx on public.strokes (photo_id);
 
--- Row level security: members only, own items only -------------------------
+-- Row level security: members only, own items only ---------------------------
 alter table public.photos  enable row level security;
 alter table public.notes   enable row level security;
 alter table public.strokes enable row level security;
@@ -56,22 +71,30 @@ begin
   foreach t in array array['photos','notes','strokes'] loop
     execute format('drop policy if exists "members read" on public.%I', t);
     execute format('drop policy if exists "members add own" on public.%I', t);
+    execute format('drop policy if exists "owner edits" on public.%I', t);
     execute format('drop policy if exists "owner deletes" on public.%I', t);
     execute format('create policy "members read" on public.%I for select to authenticated using (true)', t);
     execute format('create policy "members add own" on public.%I for insert to authenticated with check (author_id = auth.uid())', t);
+    execute format('create policy "owner edits" on public.%I for update to authenticated using (author_id = auth.uid()) with check (author_id = auth.uid())', t);
     execute format('create policy "owner deletes" on public.%I for delete to authenticated using (author_id = auth.uid())', t);
   end loop;
 end $$;
 
--- Notes can be dragged to a new spot (or edited) by whoever wrote them.
-drop policy if exists "owner edits note" on public.notes;
-create policy "owner edits note" on public.notes for update to authenticated
-  using (author_id = auth.uid()) with check (author_id = auth.uid());
+-- Any member may move, resize, tilt or bring forward ANY picture, but only
+-- those columns: captions, files and authors stay with whoever posted it.
+revoke update on public.photos from authenticated, anon;
+grant update (x, y, w, rot, z) on public.photos to authenticated;
+drop policy if exists "owner edits" on public.photos;
+drop policy if exists "members arrange photos" on public.photos;
+create policy "members arrange photos" on public.photos for update to authenticated
+  using (true) with check (true);
 
--- Private picture storage --------------------------------------------------
+-- Private storage for pictures and clips (50 MB per file: the free plan's limit)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('photos', 'photos', false, 10485760, array['image/jpeg','image/png','image/webp'])
-on conflict (id) do update set public = false;
+values ('photos', 'photos', false, 52428800,
+        array['image/jpeg','image/png','image/webp','video/mp4','video/quicktime','video/webm'])
+on conflict (id) do update set public = false,
+  file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "members view photos" on storage.objects;
 drop policy if exists "members upload own photos" on storage.objects;
@@ -84,7 +107,7 @@ create policy "members upload own photos" on storage.objects for insert to authe
 create policy "owner deletes photo files" on storage.objects for delete to authenticated
   using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
 
--- Live updates, so friends see new notes and drawings without reloading ----
+-- Live updates, so friends see changes without reloading ----------------------
 do $$
 begin
   begin alter publication supabase_realtime add table public.photos;  exception when duplicate_object then null; end;

@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#a8794a">
+  <meta name="theme-color" content="#cfe8f7">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pinboard">
   <meta name="robots" content="noindex, nofollow">
   <title>Pinboard</title>
@@ -57,10 +57,26 @@
     </form>
   </section>
 
-  <!-- The board ----------------------------------------------------------- -->
+  <!-- The board: one big surface you pinch to zoom and drag to move -------- -->
   <section id="screen-board" class="screen" hidden>
-    <header class="topbar">
-      <h1 class="hand board-title" id="board-title">Pinboard</h1>
+    <div class="viewport" id="viewport" data-mode="move">
+      <div class="world" id="world">
+        <div id="photos-layer"></div>
+        <svg class="board-ink" id="board-ink" width="1" height="1" aria-hidden="true"></svg>
+        <div id="board-notes"></div>
+      </div>
+    </div>
+
+    <div class="empty" id="empty" hidden>
+      <div class="paper note-yellow">
+        <div class="pin"></div>
+        <p class="hand big">Nothing pinned yet.</p>
+        <p class="hand">Tap <b>Add</b> below to pin a picture or video!</p>
+      </div>
+    </div>
+
+    <header class="float-top">
+      <h1 class="hand board-title title-pill" id="board-title">Pinboard</h1>
       <button class="icon-btn" id="menu-btn" aria-label="Menu" aria-haspopup="true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
       </button>
@@ -71,20 +87,53 @@
       <button class="menu-item" id="refresh-btn">Refresh</button>
       <button class="menu-item" id="signout-btn">Sign out</button>
     </div>
-    <main class="cork">
-      <div class="empty" id="empty" hidden>
-        <div class="paper note-yellow">
-          <div class="pin"></div>
-          <p class="hand big">Nothing pinned yet.</p>
-          <p class="hand">Tap the <b>+</b> to pin the first picture!</p>
-        </div>
+
+    <div class="zoom-tools">
+      <button class="icon-btn" id="zoom-in" aria-label="Zoom in">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+      </button>
+      <button class="icon-btn" id="zoom-out" aria-label="Zoom out">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z"/></svg>
+      </button>
+      <button class="icon-btn" id="zoom-fit" aria-label="Show the whole board">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg>
+      </button>
+    </div>
+
+    <div class="photo-bar" id="photo-bar" hidden>
+      <span class="small" id="photo-bar-info"></span>
+      <button class="chip danger" id="photo-delete" hidden>Delete</button>
+    </div>
+
+    <div class="bottom">
+      <div class="hint" id="hint" aria-live="polite"></div>
+      <div class="draw-tools" id="draw-tools" hidden>
+        <div class="swatches" id="swatches"></div>
+        <div class="sizes" id="sizes"></div>
+        <button class="tool-btn" id="undo-btn" aria-label="Undo my last line">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 8c-2.6 0-5 1-6.9 2.6L2 7v9h9l-3.6-3.6A8 8 0 0 1 20.1 16l2.4-.8A10.5 10.5 0 0 0 12.5 8z"/></svg>
+        </button>
       </div>
-      <div class="grid" id="grid"></div>
-    </main>
-    <label class="fab" aria-label="Pin a picture">
-      <input type="file" id="file-input" accept="image/*" hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
-    </label>
+      <nav class="modes">
+        <button class="mode active" data-mode="move" aria-pressed="true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 8.5 5.5 10 7l1-1v5H6l1-1-1.5-1.5L2 12l3.5 3.5L7 14l-1-1h5v5l-1-1-1.5 1.5L12 22l3.5-3.5L14 17l-1 1v-5h5l-1 1 1.5 1.5L22 12l-3.5-3.5L17 10l1 1h-5V6l1 1 1.5-1.5z"/></svg>
+          <span>Move</span>
+        </button>
+        <button class="mode" data-mode="note" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v12l-6 6H4zm10 16 4-4h-4z"/></svg>
+          <span>Note</span>
+        </button>
+        <button class="mode" data-mode="draw" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17.2 11-11 3.8 3.8-11 11H3zM15.4 4.8l1.8-1.8L21 6.8 19.2 8.6z"/></svg>
+          <span>Draw</span>
+        </button>
+        <label class="mode add">
+          <input type="file" id="file-input" accept="image/*,video/*" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
+          <span>Add</span>
+        </label>
+      </nav>
+    </div>
   </section>
 
   <!-- New picture ----------------------------------------------------------->
@@ -92,6 +141,7 @@
     <form class="sheet" id="upload-form">
       <div class="sheet-handle"></div>
       <img id="upload-preview" alt="Picture to pin">
+      <video id="upload-video" playsinline muted controls hidden></video>
       <label>Caption (optional) <input type="text" id="upload-caption" maxlength="200" placeholder="Say something about it"></label>
       <p class="error" id="upload-error" role="alert"></p>
       <div class="row">
@@ -100,51 +150,6 @@
       </div>
     </form>
   </div>
-
-  <!-- Photo viewer ------------------------------------------------------- -->
-  <section id="viewer" class="viewer" hidden>
-    <header class="viewer-top">
-      <button class="icon-btn light" id="viewer-close" aria-label="Back to board">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>
-      </button>
-      <div class="viewer-title">
-        <div class="hand" id="viewer-caption"></div>
-        <div class="small" id="viewer-meta"></div>
-      </div>
-      <button class="icon-btn light" id="viewer-delete" aria-label="Delete this picture" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 2h4v2H4V5h4zm-3 6h12l-1 12H7z"/></svg>
-      </button>
-    </header>
-    <div class="stage-wrap" id="stage-wrap">
-      <div class="stage" id="stage">
-        <img id="viewer-img" alt="" draggable="false">
-        <canvas id="ink"></canvas>
-        <div class="notes-layer" id="notes-layer"></div>
-      </div>
-    </div>
-    <div class="hint" id="hint" aria-live="polite"></div>
-    <div class="draw-tools" id="draw-tools" hidden>
-      <div class="swatches" id="swatches"></div>
-      <div class="sizes" id="sizes"></div>
-      <button class="tool-btn" id="undo-btn" aria-label="Undo my last line">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 8c-2.6 0-5 1-6.9 2.6L2 7v9h9l-3.6-3.6A8 8 0 0 1 20.1 16l2.4-.8A10.5 10.5 0 0 0 12.5 8z"/></svg>
-      </button>
-    </div>
-    <nav class="modes" role="tablist">
-      <button class="mode active" data-mode="look" role="tab" aria-selected="true">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 10-7-4-7-10-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/></svg>
-        <span>Look</span>
-      </button>
-      <button class="mode" data-mode="note" role="tab" aria-selected="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v12l-6 6H4zm10 16 4-4h-4z"/></svg>
-        <span>Note</span>
-      </button>
-      <button class="mode" data-mode="draw" role="tab" aria-selected="false">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17.2 11-11 3.8 3.8-11 11H3zM15.4 4.8l1.8-1.8L21 6.8 19.2 8.6z"/></svg>
-        <span>Draw</span>
-      </button>
-    </nav>
-  </section>
 
   <!-- Write / read a note ------------------------------------------------ -->
   <div class="sheet-backdrop" id="note-sheet" hidden>

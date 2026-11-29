@@ -23,6 +23,8 @@ function cleanUser(u) {
   return { id: u.id, email: u.email || '', name: (u.user_metadata && u.user_metadata.name) || '' };
 }
 
+function fail(error) { if (error) throw new Error(error.message); }
+
 class SupabaseBackend {
   constructor(client) {
     this.mode = 'supabase';
@@ -59,112 +61,138 @@ class SupabaseBackend {
     const { error } = await this.sb.auth.resetPasswordForEmail(email, {
       redirectTo: location.origin + location.pathname,
     });
-    if (error) throw new Error(error.message);
+    fail(error);
   }
 
   async setPassword(password) {
     const { data, error } = await this.sb.auth.updateUser({ password });
-    if (error) throw new Error(error.message);
+    fail(error);
     this.needsPassword = false;
     this._user = cleanUser(data.user);
   }
 
   async setName(name) {
     const { data, error } = await this.sb.auth.updateUser({ data: { name } });
-    if (error) throw new Error(error.message);
+    fail(error);
     this._user = cleanUser(data.user);
   }
 
   async signOut() { await this.sb.auth.signOut(); this._user = null; }
 
-  async listPhotos() {
-    const { data, error } = await this.sb.from('photos')
-      .select('*, notes(count)').order('created_at', { ascending: false });
-    if (error) throw new Error(error.message);
-    if (!data.length) return [];
-    const { data: urls, error: urlErr } = await this.sb.storage.from('photos')
-      .createSignedUrls(data.map(p => p.path), SIGNED_URL_SECONDS);
-    if (urlErr) throw new Error(urlErr.message);
-    const byPath = new Map(urls.map(u => [u.path, u.signedUrl]));
-    return data.map(p => ({
-      ...p,
-      url: byPath.get(p.path) || '',
-      noteCount: (p.notes && p.notes[0] && p.notes[0].count) || 0,
+  async signUrls(photos) {
+    const paths = photos.flatMap(p => [p.path, p.poster_path]).filter(Boolean);
+    if (!paths.length) return photos;
+    const { data, error } = await this.sb.storage.from('photos').createSignedUrls(paths, SIGNED_URL_SECONDS);
+    fail(error);
+    const byPath = new Map(data.map(u => [u.path, u.signedUrl]));
+    return photos.map(p => ({
+      ...p, url: byPath.get(p.path) || '', poster_url: (p.poster_path && byPath.get(p.poster_path)) || '',
     }));
   }
 
-  async uploadPhoto(blob, { caption, width, height }) {
+  // Everything on the board in one go.
+  async loadBoard() {
+    const [p, n, s] = await Promise.all([
+      this.sb.from('photos').select('*').order('z'),
+      this.sb.from('notes').select('*').order('created_at'),
+      this.sb.from('strokes').select('*').order('created_at'),
+    ]);
+    fail(p.error); fail(n.error); fail(s.error);
+    return { photos: await this.signUrls(p.data), notes: n.data, strokes: s.data };
+  }
+
+  async getPhoto(id) {
+    const { data, error } = await this.sb.from('photos').select('*').eq('id', id).maybeSingle();
+    fail(error);
+    return data ? (await this.signUrls([data]))[0] : null;
+  }
+
+  // media: { blob, contentType, ext, kind, poster (jpeg blob or null) }
+  async uploadPhoto(media, fields) {
     const u = this._user;
-    const path = `${u.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-    const up = await this.sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg' });
-    if (up.error) throw new Error(up.error.message);
-    const { error } = await this.sb.from('photos')
-      .insert({ path, caption, width, height, author_name: u.name });
+    const base = `${u.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const path = `${base}.${media.ext}`;
+    const up = await this.sb.storage.from('photos').upload(path, media.blob, { contentType: media.contentType });
+    fail(up.error);
+    let poster_path = null;
+    if (media.poster) {
+      const pp = await this.sb.storage.from('photos').upload(`${base}-poster.jpg`, media.poster, { contentType: 'image/jpeg' });
+      if (!pp.error) poster_path = `${base}-poster.jpg`;
+    }
+    const { data, error } = await this.sb.from('photos')
+      .insert({ ...fields, kind: media.kind, path, poster_path, author_name: u.name, z: Date.now() })
+      .select().single();
     if (error) {
-      await this.sb.storage.from('photos').remove([path]);
+      await this.sb.storage.from('photos').remove([path, poster_path].filter(Boolean));
       throw new Error(error.message);
     }
+    return (await this.signUrls([data]))[0];
+  }
+
+  async updatePhoto(id, fields) {
+    const { error } = await this.sb.from('photos').update(fields).eq('id', id);
+    fail(error);
   }
 
   async deletePhoto(photo) {
     const { error } = await this.sb.from('photos').delete().eq('id', photo.id);
-    if (error) throw new Error(error.message);
-    await this.sb.storage.from('photos').remove([photo.path]);
-  }
-
-  async loadDetail(photoId) {
-    const [n, s] = await Promise.all([
-      this.sb.from('notes').select('*').eq('photo_id', photoId).order('created_at'),
-      this.sb.from('strokes').select('*').eq('photo_id', photoId).order('created_at'),
-    ]);
-    if (n.error) throw new Error(n.error.message);
-    if (s.error) throw new Error(s.error.message);
-    return { notes: n.data, strokes: s.data };
+    fail(error);
+    await this.sb.storage.from('photos').remove([photo.path, photo.poster_path].filter(Boolean));
   }
 
   async addNote(note) {
     const { data, error } = await this.sb.from('notes')
       .insert({ ...note, author_name: this._user.name }).select().single();
-    if (error) throw new Error(error.message);
+    fail(error);
     return data;
   }
 
   async updateNote(id, fields) {
     const { error } = await this.sb.from('notes').update(fields).eq('id', id);
-    if (error) throw new Error(error.message);
+    fail(error);
   }
 
   async deleteNote(id) {
     const { error } = await this.sb.from('notes').delete().eq('id', id);
-    if (error) throw new Error(error.message);
+    fail(error);
   }
 
   async addStroke(stroke) {
     const { data, error } = await this.sb.from('strokes').insert(stroke).select().single();
-    if (error) throw new Error(error.message);
+    fail(error);
     return data;
   }
 
   async deleteStroke(id) {
     const { error } = await this.sb.from('strokes').delete().eq('id', id);
-    if (error) throw new Error(error.message);
+    fail(error);
   }
 
-  // handlers: { change(table, eventType, newRow, oldRow) }
-  subscribe(onChange) {
-    const ch = this.sb.channel('board');
+  // onChange(table, eventType, newRow, oldRow): saved changes from the database.
+  // onLive(message): quick position updates while someone is dragging.
+  subscribe(onChange, onLive) {
+    const db = this.sb.channel('board-db');
     for (const table of ['photos', 'notes', 'strokes']) {
-      ch.on('postgres_changes', { event: '*', schema: 'public', table },
+      db.on('postgres_changes', { event: '*', schema: 'public', table },
         p => onChange(table, p.eventType, p.new, p.old));
     }
-    ch.subscribe();
-    return () => this.sb.removeChannel(ch);
+    db.subscribe();
+    const live = this.sb.channel('board-live', { config: { broadcast: { self: false, ack: false } } });
+    live.on('broadcast', { event: 'move' }, ({ payload }) => onLive(payload));
+    live.subscribe();
+    this._live = live;
+    return () => { this.sb.removeChannel(db); this.sb.removeChannel(live); this._live = null; };
+  }
+
+  sendLive(message) {
+    if (this._live) this._live.send({ type: 'broadcast', event: 'move', payload: message });
   }
 }
 
 // ---------------------------------------------------------------------------
-// Demo mode: one pretend member, everything saved in localStorage.
-const DEMO_KEY = 'pinboard-demo-v1';
+// Demo mode: one pretend member, everything saved in localStorage. Tabs of the
+// same browser see each other's changes live, which is handy for trying it out.
+const DEMO_KEY = 'pinboard-demo-v2';
 
 class DemoBackend {
   constructor() {
@@ -179,10 +207,22 @@ class DemoBackend {
 
   _save() {
     try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.db)); }
-    catch { throw new Error('This browser is out of demo storage space. Delete a photo, or set up Supabase.'); }
+    catch { throw new Error('This browser is out of demo storage space. Delete a picture, or set up Supabase.'); }
+  }
+
+  _reload() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(DEMO_KEY) || 'null');
+      if (saved) this.db = { ...saved, user: this.db.user };
+    } catch { /* keep what we have */ }
+  }
+
+  _emit(table, eventType, row, old) {
+    if (this._bc) this._bc.postMessage({ type: 'change', table, eventType, row, old });
   }
 
   _id() { return (crypto.randomUUID && crypto.randomUUID()) || String(Date.now() + Math.random()); }
+  _now() { return new Date().toISOString(); }
 
   async init() { return this.db.user; }
   onAuthChange() {}
@@ -198,26 +238,44 @@ class DemoBackend {
   async setName(name) { this.db.user.name = name; this._save(); }
   async signOut() { this.db.user = null; this._save(); }
 
-  async listPhotos() {
-    return [...this.db.photos].reverse().map(p => ({
-      ...p, noteCount: this.db.notes.filter(n => n.photo_id === p.id).length,
-    }));
+  async loadBoard() {
+    const clone = a => a.map(x => ({ ...x }));
+    return {
+      photos: clone(this.db.photos).sort((a, b) => a.z - b.z),
+      notes: clone(this.db.notes),
+      strokes: clone(this.db.strokes),
+    };
   }
 
-  async uploadPhoto(blob, { caption, width, height }) {
-    const url = await new Promise((res, rej) => {
+  async getPhoto(id) { const p = this.db.photos.find(x => x.id === id); return p ? { ...p } : null; }
+
+  async uploadPhoto(media, fields) {
+    if (media.kind === 'video' && media.blob.size > 3 * 1024 * 1024) {
+      throw new Error('The demo can only keep clips under 3 MB in this browser. Set up Supabase for real videos.');
+    }
+    const asDataUrl = blob => new Promise((res, rej) => {
       const r = new FileReader();
       r.onload = () => res(r.result);
-      r.onerror = () => rej(new Error('Could not read the picture.'));
+      r.onerror = () => rej(new Error('Could not read that file.'));
       r.readAsDataURL(blob);
     });
-    const prev = this.db.photos;
-    this.db.photos = [...prev, {
-      id: this._id(), path: '', url, caption, width, height,
-      author_id: this.db.user.id, author_name: this.db.user.name,
-      created_at: new Date().toISOString(),
-    }];
-    try { this._save(); } catch (e) { this.db.photos = prev; throw e; }
+    const url = await asDataUrl(media.blob);
+    const poster_url = media.poster ? await asDataUrl(media.poster) : '';
+    const row = {
+      ...fields, kind: media.kind, id: this._id(), path: '', poster_path: null, url, poster_url, z: Date.now(),
+      author_id: this.db.user.id, author_name: this.db.user.name, created_at: this._now(),
+    };
+    this.db.photos.push(row);
+    try { this._save(); } catch (e) { this.db.photos.pop(); throw e; }
+    this._emit('photos', 'INSERT', { id: row.id }, null);
+    return { ...row };
+  }
+
+  async updatePhoto(id, fields) {
+    const p = this.db.photos.find(x => x.id === id);
+    if (p) Object.assign(p, fields);
+    this._save();
+    if (p) this._emit('photos', 'UPDATE', { ...p, url: undefined, poster_url: undefined }, null);
   }
 
   async deletePhoto(photo) {
@@ -225,32 +283,38 @@ class DemoBackend {
     this.db.notes = this.db.notes.filter(n => n.photo_id !== photo.id);
     this.db.strokes = this.db.strokes.filter(s => s.photo_id !== photo.id);
     this._save();
-  }
-
-  async loadDetail(photoId) {
-    return {
-      notes: this.db.notes.filter(n => n.photo_id === photoId),
-      strokes: this.db.strokes.filter(s => s.photo_id === photoId),
-    };
+    this._emit('photos', 'DELETE', null, { id: photo.id });
   }
 
   async addNote(note) {
-    const row = { ...note, id: this._id(), author_id: this.db.user.id,
-      author_name: this.db.user.name, created_at: new Date().toISOString() };
-    this.db.notes.push(row); this._save(); return row;
+    const row = { photo_id: null, ...note, id: this._id(), author_id: this.db.user.id,
+      author_name: this.db.user.name, created_at: this._now() };
+    this.db.notes.push(row); this._save(); this._emit('notes', 'INSERT', row, null); return { ...row };
   }
   async updateNote(id, fields) {
     const n = this.db.notes.find(x => x.id === id);
     if (n) Object.assign(n, fields);
     this._save();
+    if (n) this._emit('notes', 'UPDATE', n, null);
   }
-  async deleteNote(id) { this.db.notes = this.db.notes.filter(n => n.id !== id); this._save(); }
+  async deleteNote(id) { this.db.notes = this.db.notes.filter(n => n.id !== id); this._save(); this._emit('notes', 'DELETE', null, { id }); }
 
   async addStroke(stroke) {
-    const row = { ...stroke, id: this._id(), author_id: this.db.user.id, created_at: new Date().toISOString() };
-    this.db.strokes.push(row); this._save(); return row;
+    const row = { photo_id: null, ...stroke, id: this._id(), author_id: this.db.user.id, created_at: this._now() };
+    this.db.strokes.push(row); this._save(); this._emit('strokes', 'INSERT', row, null); return { ...row };
   }
-  async deleteStroke(id) { this.db.strokes = this.db.strokes.filter(s => s.id !== id); this._save(); }
+  async deleteStroke(id) { this.db.strokes = this.db.strokes.filter(s => s.id !== id); this._save(); this._emit('strokes', 'DELETE', null, { id }); }
 
-  subscribe() { return () => {}; }
+  subscribe(onChange, onLive) {
+    if (typeof BroadcastChannel === 'undefined') return () => {};
+    const bc = new BroadcastChannel('pinboard-demo');
+    bc.onmessage = ({ data }) => {
+      if (data.type === 'live') onLive(data.payload);
+      else if (data.type === 'change') { this._reload(); onChange(data.table, data.eventType, data.row, data.old); }
+    };
+    this._bc = bc;
+    return () => { bc.close(); this._bc = null; };
+  }
+
+  sendLive(message) { if (this._bc) this._bc.postMessage({ type: 'live', payload: message }); }
 }
