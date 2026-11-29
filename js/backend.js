@@ -1,12 +1,13 @@
 // Data layer. Talks to Supabase when configured, otherwise runs a local demo
 // that keeps everything in this browser only.
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, GROUP_EMAIL, PASSWORD_PREFIX } from './config.js';
 
 const SIGNED_URL_SECONDS = 60 * 60 * 6;
 
-// Read the invite / password-reset marker before supabase-js clears the URL.
-const urlHash = new URLSearchParams(location.hash.slice(1));
-const arrivedToSetPassword = ['invite', 'recovery'].includes(urlHash.get('type'));
+// Each phone keeps its own display name; everyone shares one group login.
+const NAME_KEY = 'pinboard-name';
+function localName() { try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; } }
+function saveLocalName(name) { try { localStorage.setItem(NAME_KEY, name); } catch { /* fine */ } }
 
 export async function createBackend() {
   if (SUPABASE_URL && SUPABASE_ANON_KEY) {
@@ -20,7 +21,7 @@ export async function createBackend() {
 
 function cleanUser(u) {
   if (!u) return null;
-  return { id: u.id, email: u.email || '', name: (u.user_metadata && u.user_metadata.name) || '' };
+  return { id: u.id, name: localName() };
 }
 
 function fail(error) { if (error) throw new Error(error.message); }
@@ -29,7 +30,6 @@ class SupabaseBackend {
   constructor(client) {
     this.mode = 'supabase';
     this.sb = client;
-    this.needsPassword = arrivedToSetPassword;
     this._user = null;
   }
 
@@ -41,7 +41,6 @@ class SupabaseBackend {
 
   onAuthChange(cb) {
     this.sb.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') this.needsPassword = true;
       this._user = cleanUser(session && session.user);
       cb(this._user, event);
     });
@@ -49,33 +48,20 @@ class SupabaseBackend {
 
   user() { return this._user; }
 
-  async signIn(email, password) {
-    const { data, error } = await this.sb.auth.signInWithPassword({ email, password });
-    if (error) throw new Error(error.message === 'Invalid login credentials'
-      ? 'That email and password don’t match.' : error.message);
+  async signIn(code) {
+    const { data, error } = await this.sb.auth.signInWithPassword({
+      email: GROUP_EMAIL, password: PASSWORD_PREFIX + code,
+    });
+    if (error) {
+      if (/invalid login/i.test(error.message)) throw new Error('That\u2019s not the right password.');
+      if (/rate|too many/i.test(error.message)) throw new Error('Too many tries. Wait a few minutes and try again.');
+      throw new Error(error.message);
+    }
     this._user = cleanUser(data.user);
     return this._user;
   }
 
-  async sendReset(email) {
-    const { error } = await this.sb.auth.resetPasswordForEmail(email, {
-      redirectTo: location.origin + location.pathname,
-    });
-    fail(error);
-  }
-
-  async setPassword(password) {
-    const { data, error } = await this.sb.auth.updateUser({ password });
-    fail(error);
-    this.needsPassword = false;
-    this._user = cleanUser(data.user);
-  }
-
-  async setName(name) {
-    const { data, error } = await this.sb.auth.updateUser({ data: { name } });
-    fail(error);
-    this._user = cleanUser(data.user);
-  }
+  async setName(name) { saveLocalName(name); if (this._user) this._user.name = name; }
 
   async signOut() { await this.sb.auth.signOut(); this._user = null; }
 
@@ -158,7 +144,8 @@ class SupabaseBackend {
   }
 
   async addStroke(stroke) {
-    const { data, error } = await this.sb.from('strokes').insert(stroke).select().single();
+    const { data, error } = await this.sb.from('strokes')
+      .insert({ ...stroke, author_name: this._user.name }).select().single();
     fail(error);
     return data;
   }
@@ -197,7 +184,6 @@ const DEMO_KEY = 'pinboard-demo-v2';
 class DemoBackend {
   constructor() {
     this.mode = 'demo';
-    this.needsPassword = false;
     this.db = { photos: [], notes: [], strokes: [], user: null };
     try {
       const saved = JSON.parse(localStorage.getItem(DEMO_KEY) || 'null');
@@ -224,18 +210,16 @@ class DemoBackend {
   _id() { return (crypto.randomUUID && crypto.randomUUID()) || String(Date.now() + Math.random()); }
   _now() { return new Date().toISOString(); }
 
-  async init() { return this.db.user; }
   onAuthChange() {}
   user() { return this.db.user; }
 
-  async signIn(email) {
-    this.db.user = { id: 'demo-user', email: email || 'demo@example.com', name: '' };
+  async init() { if (this.db.user) this.db.user.name = localName(); return this.db.user; }
+  async signIn() {
+    this.db.user = { id: 'demo-user', name: localName() };
     this._save();
     return this.db.user;
   }
-  async sendReset() {}
-  async setPassword() { this.needsPassword = false; }
-  async setName(name) { this.db.user.name = name; this._save(); }
+  async setName(name) { saveLocalName(name); this.db.user.name = name; }
   async signOut() { this.db.user = null; this._save(); }
 
   async loadBoard() {
@@ -300,7 +284,8 @@ class DemoBackend {
   async deleteNote(id) { this.db.notes = this.db.notes.filter(n => n.id !== id); this._save(); this._emit('notes', 'DELETE', null, { id }); }
 
   async addStroke(stroke) {
-    const row = { photo_id: null, ...stroke, id: this._id(), author_id: this.db.user.id, created_at: this._now() };
+    const row = { photo_id: null, ...stroke, id: this._id(), author_id: this.db.user.id,
+      author_name: this.db.user.name, created_at: this._now() };
     this.db.strokes.push(row); this._save(); this._emit('strokes', 'INSERT', row, null); return { ...row };
   }
   async deleteStroke(id) { this.db.strokes = this.db.strokes.filter(s => s.id !== id); this._save(); this._emit('strokes', 'DELETE', null, { id }); }

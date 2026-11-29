@@ -1,5 +1,5 @@
 import { createBackend } from './backend.js';
-import { BOARD_TITLE } from './config.js';
+import { BOARD_TITLE, PASSWORD_IS_NUMBER } from './config.js';
 
 const $ = id => document.getElementById(id);
 const SVG = 'http://www.w3.org/2000/svg';
@@ -65,6 +65,8 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const r1 = v => Math.round(v * 10) / 10;
 const r4 = v => Math.round(v * 10000) / 10000;
 function me() { return api.user(); }
+// Everyone shares one login, so "yours" means posted under your name on the board.
+function isMine(x) { const u = me(); return !!(x && u && u.name && x.author_name === u.name); }
 function photoById(id) { return S.photos.find(p => p.id === id); }
 
 // ---------------------------------------------------------------------------
@@ -319,7 +321,7 @@ function updateSelectionBar() {
   if (!p) { S.selected = null; $('photo-bar').hidden = true; return; }
   $('photo-bar').hidden = false;
   $('photo-bar-info').textContent = `${p.caption ? `“${p.caption}” · ` : ''}${p.author_name || 'someone'}`;
-  $('photo-delete').hidden = p.author_id !== me().id;
+  $('photo-delete').hidden = !isMine(p);
 }
 
 $('photo-delete').addEventListener('click', async () => {
@@ -441,11 +443,10 @@ function moveSingle(e) {
 
 function beginDrag() {
   const v = S.view;
-  const mine = x => x && x.author_id === me().id;
   if (g.handle && g.handle.photo) {
     g.type = 'resize'; g.photo = g.handle.photo; g.w0 = g.photo.w;
     photoEls.get(g.photo.id).root.classList.add('moving');
-  } else if (g.note && mine(g.note) && S.mode !== 'draw') {
+  } else if (g.note && isMine(g.note) && S.mode !== 'draw') {
     // Lift the note onto the board while it is carried, so it can land anywhere.
     const n = g.note;
     const anchor = n.photo_id ? photoToWorld(photoById(n.photo_id), n.x, n.y) : { x: n.x, y: n.y };
@@ -568,7 +569,7 @@ function startStroke(e, w) {
   const stroke = {
     photo_id: p ? p.id : null, color: S.inkColor,
     width: p ? S.inkSize / S.view.scale / p.w : S.inkSize / S.view.scale,
-    points: [], author_id: me().id,
+    points: [], author_id: me().id, author_name: me().name,
   };
   const path = strokeEl(stroke);
   svg.append(path);
@@ -611,8 +612,7 @@ async function finishStroke() {
 }
 
 function myLastStroke() {
-  const u = me();
-  for (let i = S.strokes.length - 1; i >= 0; i--) if (u && S.strokes[i].author_id === u.id) return S.strokes[i];
+  for (let i = S.strokes.length - 1; i >= 0; i--) if (isMine(S.strokes[i])) return S.strokes[i];
   return null;
 }
 function updateUndo() { $('undo-btn').disabled = !myLastStroke(); }
@@ -708,7 +708,7 @@ function pickNoteColor(name) {
 
 function openNoteSheet(note, at) {
   noteTarget = note ? { note } : { at };
-  const mine = !note || note.author_id === me().id;
+  const mine = !note || isMine(note);
   const ta = $('note-text');
   ta.value = note ? note.body : '';
   ta.readOnly = !mine;
@@ -947,7 +947,7 @@ async function onChange(table, type, row, old) {
     if (type === 'DELETE') S.strokes = S.strokes.filter(s => s.id !== old.id);
     else if (!S.strokes.some(s => s.id === row.id)) {
       // our own new line may still be waiting for its id; don't draw it twice
-      const mine = S.strokes.find(s => !s.id && s.author_id === row.author_id
+      const mine = S.strokes.find(s => !s.id && s.author_name === row.author_name
         && JSON.stringify(s.points) === JSON.stringify(row.points));
       if (mine) mine.id = row.id; else S.strokes.push(row);
     }
@@ -971,13 +971,12 @@ async function boot() {
   if (api.mode === 'demo') {
     $('demo-banner').hidden = false;
     $('login-blurb').hidden = true;
-    $('login-pw-row').hidden = true;
     $('login-password').required = false;
-    $('forgot-btn').hidden = true;
   }
+  if (PASSWORD_IS_NUMBER) $('login-password').setAttribute('inputmode', 'numeric');
   await api.init();
   api.onAuthChange((user, event) => {
-    if (event === 'PASSWORD_RECOVERY' || event === 'SIGNED_OUT') route();
+    if (event === 'SIGNED_OUT') route();
   });
   route();
 }
@@ -985,7 +984,6 @@ async function boot() {
 function route() {
   const u = me();
   if (!u) { show('screen-login'); return; }
-  if (api.needsPassword) { show('screen-setpw'); return; }
   if (!u.name) { $('name-input').value = ''; show('screen-name'); return; }
   show('screen-board');
   setMode('move');
@@ -1000,31 +998,10 @@ $('login-form').addEventListener('submit', async e => {
   $('login-error').textContent = '';
   busy(btn, true, 'Signing in…');
   try {
-    await api.signIn($('login-email').value.trim(), $('login-password').value);
+    await api.signIn($('login-password').value.trim());
+    $('login-password').value = '';
     route();
   } catch (err) { $('login-error').textContent = err.message; }
-  finally { busy(btn, false); }
-});
-
-$('forgot-btn').addEventListener('click', async () => {
-  const email = $('login-email').value.trim();
-  if (!email) { $('login-error').textContent = 'Type your email first, then tap “Forgot password?”.'; return; }
-  try {
-    await api.sendReset(email);
-    $('login-error').textContent = '';
-    toast('If that email is a member, a reset link is on its way.', 4000);
-  } catch (err) { $('login-error').textContent = err.message; }
-});
-
-$('setpw-form').addEventListener('submit', async e => {
-  e.preventDefault();
-  const btn = $('setpw-form').querySelector('.primary');
-  busy(btn, true, 'Saving…');
-  try {
-    await api.setPassword($('setpw-input').value);
-    history.replaceState(null, '', location.pathname);
-    route();
-  } catch (err) { $('setpw-error').textContent = err.message; }
   finally { busy(btn, false); }
 });
 
@@ -1044,7 +1021,7 @@ $('menu-btn').addEventListener('click', e => {
   const m = $('menu');
   m.hidden = !m.hidden;
   const u = me();
-  $('menu-who').textContent = u ? `Signed in as ${u.name}${u.email ? ` (${u.email})` : ''}` : '';
+  $('menu-who').textContent = u ? `You’re ${u.name}` : '';
 });
 document.addEventListener('click', e => { if (!$('menu').contains(e.target)) $('menu').hidden = true; });
 $('rename-btn').addEventListener('click', () => { $('menu').hidden = true; $('name-input').value = me().name; show('screen-name'); });

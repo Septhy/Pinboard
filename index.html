@@ -24,25 +24,12 @@
     <form class="paper" id="login-form" autocomplete="on">
       <div class="pin"></div>
       <h1 class="hand board-title">Pinboard</h1>
-      <p class="muted" id="login-blurb">Members only. Sign in with the email your invite came to.</p>
-      <p class="demo-banner" id="demo-banner" hidden>Demo mode: nothing is shared, it stays in this browser. Type any email to try it.</p>
-      <label>Email <input type="email" id="login-email" autocomplete="username" inputmode="email" required></label>
-      <label id="login-pw-row">Password <input type="password" id="login-password" autocomplete="current-password" required></label>
+      <p class="muted" id="login-blurb">Friends only. Type the board password.</p>
+      <p class="demo-banner" id="demo-banner" hidden>Demo mode: nothing is shared, it stays in this browser. Type any password to try it.</p>
+      <input type="text" name="username" autocomplete="username" value="pinboard" hidden>
+      <label>Password <input type="password" id="login-password" autocomplete="current-password" required></label>
       <p class="error" id="login-error" role="alert"></p>
-      <button class="btn primary" type="submit">Sign in</button>
-      <button class="btn link" type="button" id="forgot-btn">Forgot password?</button>
-    </form>
-  </section>
-
-  <!-- Choose a password (after an invite or reset link) ------------------- -->
-  <section id="screen-setpw" class="screen card-screen" hidden>
-    <form class="paper" id="setpw-form">
-      <div class="pin"></div>
-      <h1 class="hand">Welcome!</h1>
-      <p class="muted">Choose a password for this board.</p>
-      <label>New password <input type="password" id="setpw-input" autocomplete="new-password" minlength="8" required></label>
-      <p class="error" id="setpw-error" role="alert"></p>
-      <button class="btn primary" type="submit">Save password</button>
+      <button class="btn primary" type="submit">Open the board</button>
     </form>
   </section>
 

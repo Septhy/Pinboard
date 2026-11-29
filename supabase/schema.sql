@@ -1,6 +1,7 @@
 -- Pinboard database setup.
 -- Paste this whole file into Supabase: SQL Editor -> New query -> Run.
--- Everything is private: only signed-in members can see or add anything,
+-- Everything is private: only someone signed in with the board password can
+-- see or add anything (everyone shares one group login, see README),
 -- Anyone in the group can move and resize pictures; people can only edit or
 -- delete their own pictures, notes and lines.
 --
@@ -52,10 +53,14 @@ create table if not exists public.strokes (
   points      jsonb not null,                -- [[x,y],...]
   color       text not null check (char_length(color) <= 20),
   width       real not null check (width > 0 and width < 1000),
+  author_name text not null default '' check (char_length(author_name) <= 40),
   author_id   uuid not null default auth.uid() references auth.users on delete cascade,
   created_at  timestamptz not null default now(),
   check (jsonb_typeof(points) = 'array' and jsonb_array_length(points) between 1 and 4000)
 );
+
+-- (for boards set up before lines carried a name)
+alter table public.strokes add column if not exists author_name text not null default '';
 
 create index if not exists notes_photo_idx   on public.notes (photo_id);
 create index if not exists strokes_photo_idx on public.strokes (photo_id);
