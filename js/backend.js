@@ -1,6 +1,7 @@
 // Data layer. Talks to Supabase when configured, otherwise runs a local demo
 // that keeps everything in this browser only.
-import { SUPABASE_URL, SUPABASE_ANON_KEY, GROUP_EMAIL, PASSWORD_PREFIX } from './config.js?v=20261204-131649';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, GROUP_EMAIL, PASSWORD_PREFIX } from './config.js?v=20261204-143308';
+import { t } from './i18n.js?v=20261204-143308';
 
 // Links to the private files stop working after an hour; the board renews
 // them while it is open, so a copied link soon goes dead.
@@ -29,7 +30,7 @@ function cleanUser(u) {
 function fail(error) {
   if (!error) return;
   if (/schema cache|does not exist/i.test(error.message)) {
-    throw new Error('This needs the latest supabase/schema.sql. Run it once in the Supabase SQL Editor.');
+    throw new Error(t('needsSchema'));
   }
   throw new Error(error.message);
 }
@@ -72,8 +73,8 @@ class SupabaseBackend {
       email: GROUP_EMAIL, password: PASSWORD_PREFIX + code,
     });
     if (error) {
-      if (/invalid login/i.test(error.message)) throw new Error('That\u2019s not the right password.');
-      if (/rate|too many/i.test(error.message)) throw new Error('Too many tries. Wait a few minutes and try again.');
+      if (/invalid login/i.test(error.message)) throw new Error(t('wrongPassword'));
+      if (/rate|too many/i.test(error.message)) throw new Error(t('tooManyTries'));
       throw new Error(error.message);
     }
     this._user = cleanUser(data.user);
@@ -202,7 +203,7 @@ class SupabaseBackend {
       .update({ title, updated_by: this._user.name, updated_at: new Date().toISOString() }).eq('id', 1)
       .select('id').single();
     if (error && /(board_settings|0 rows|JSON object)/.test(error.message)) {
-      throw new Error('Renaming needs the latest supabase/schema.sql. Run it once in the Supabase SQL Editor.');
+      throw new Error(t('needsSchema'));
     }
     fail(error);
   }
@@ -211,7 +212,7 @@ class SupabaseBackend {
     const { data, error } = await this.sb.from('comments')
       .insert({ photo_id: photoId, body, author_name: this._user.name }).select().single();
     if (error && /comments/.test(error.message) && /(does not exist|schema cache)/.test(error.message)) {
-      throw new Error('Comments need the latest supabase/schema.sql. Run it once in the Supabase SQL Editor.');
+      throw new Error(t('needsSchema'));
     }
     fail(error);
     return data;
@@ -260,7 +261,7 @@ class DemoBackend {
 
   _save() {
     try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.db)); }
-    catch { throw new Error('This browser is out of demo storage space. Delete a picture, or set up Supabase.'); }
+    catch { throw new Error(t('demoFull')); }
   }
 
   _reload() {
@@ -304,12 +305,12 @@ class DemoBackend {
 
   async uploadPhoto(media, fields) {
     if (media.kind === 'video' && media.blob.size > 3 * 1024 * 1024) {
-      throw new Error('The demo can only keep clips under 3 MB in this browser. Set up Supabase for real videos.');
+      throw new Error(t('demoVideoSmall'));
     }
     const asDataUrl = blob => new Promise((res, rej) => {
       const r = new FileReader();
       r.onload = () => res(r.result);
-      r.onerror = () => rej(new Error('Could not read that file.'));
+      r.onerror = () => rej(new Error(t('couldntRead')));
       r.readAsDataURL(blob);
     });
     const url = await asDataUrl(media.blob);

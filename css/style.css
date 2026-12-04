@@ -18,7 +18,7 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
-  --hand: 'Caveat', 'Bradley Hand', 'Segoe Print', cursive;
+  --hand: 'Caveat', 'Yomogi', 'Bradley Hand', 'Segoe Print', 'Hiragino Maru Gothic ProN', cursive;
   --inv: 1;                  /* 1 / zoom, set by the app so handles stay finger-sized */
 }
 
@@ -140,7 +140,7 @@ svg path.ink { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .photo.moving .frame { box-shadow: 0 10px 30px rgba(20,60,90,.45); }
 .photo.remote .frame { outline: calc(3px * var(--inv)) dashed #ff9800; }
 .photo.remote::after {
-  content: attr(data-mover) ' is moving this'; position: absolute; left: 50%; bottom: 100%; z-index: 6;
+  content: attr(data-mover); position: absolute; left: 50%; bottom: 100%; z-index: 6;
   transform: translate(-50%, -14px) scale(var(--inv)); transform-origin: 50% 100%;
   background: #ff9800; color: #fff; font-size: 14px; font-weight: 600; padding: 4px 10px; border-radius: 12px;
   white-space: nowrap; pointer-events: none;
@@ -410,3 +410,10 @@ path.ink.sel { filter: drop-shadow(0 0 2px #1e88e5) drop-shadow(0 0 4px #1e88e5)
 #player-caption { font-size: 26px; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #player-meta { color: #b9c7d3; }
 #player-video { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; border-radius: 10px; }
+
+.lang-btn { align-self: center; font-size: 15px; }
+
+/* Japanese characters are wider: slightly smaller titles so names fit */
+:lang(ja) .title-pill { font-size: 22px; padding-top: 8px; padding-bottom: 9px; }
+:lang(ja) .paper h1 { font-size: 30px; }
+:lang(ja) #player-caption, :lang(ja) #comments-caption { font-size: 21px; }

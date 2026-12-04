@@ -10,15 +10,15 @@
   <meta name="apple-mobile-web-app-title" content="Pinboard">
   <meta name="robots" content="noindex, nofollow">
   <!-- Bump with tools/bump-version.sh on every change, so phones never mix old and new files. -->
-  <meta name="app-version" content="20261204-131649">
+  <meta name="app-version" content="20261204-143308">
   <title>Pinboard</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=20261204-131649">
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Yomogi&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css?v=20261204-143308">
 </head>
 <body>
   <!-- Sign in ----------------------------------------------------------- -->
@@ -26,12 +26,13 @@
     <form class="paper" id="login-form" autocomplete="on">
       <div class="pin"></div>
       <h1 class="hand board-title">Pinboard</h1>
-      <p class="muted" id="login-blurb">Friends only. Type the board password.</p>
-      <p class="demo-banner" id="demo-banner" hidden>Demo mode: nothing is shared, it stays in this browser. Type any password to try it.</p>
+      <p class="muted" id="login-blurb" data-i18n="loginBlurb">Friends only. Type the board password.</p>
+      <p class="demo-banner" id="demo-banner" data-i18n="demoBanner" hidden>Demo mode: nothing is shared, it stays in this browser. Type any password to try it.</p>
       <input type="text" name="username" autocomplete="username" value="pinboard" hidden>
-      <label>Password <input type="password" id="login-password" autocomplete="current-password" required></label>
+      <label><span data-i18n="password">Password</span> <input type="password" id="login-password" autocomplete="current-password" required></label>
       <p class="error" id="login-error" role="alert"></p>
-      <button class="btn primary" type="submit">Open the board</button>
+      <button class="btn primary" type="submit" data-i18n="openBoard">Open the board</button>
+      <button class="btn link lang-btn" type="button" id="lang-login" data-i18n="langButton">日本語</button>
     </form>
   </section>
 
@@ -39,10 +40,10 @@
   <section id="screen-name" class="screen card-screen" hidden>
     <form class="paper" id="name-form">
       <div class="pin"></div>
-      <h1 class="hand">What should friends call you?</h1>
-      <label>Your name <input type="text" id="name-input" maxlength="40" autocomplete="nickname" required></label>
+      <h1 class="hand" data-i18n="whatName">What should friends call you?</h1>
+      <label><span data-i18n="yourName">Your name</span> <input type="text" id="name-input" maxlength="40" autocomplete="nickname" required></label>
       <p class="error" id="name-error" role="alert"></p>
-      <button class="btn primary" type="submit">Continue</button>
+      <button class="btn primary" type="submit" data-i18n="continue">Continue</button>
     </form>
   </section>
 
@@ -63,36 +64,37 @@
     <div class="empty" id="empty" hidden>
       <div class="paper note-yellow">
         <div class="pin"></div>
-        <p class="hand big">Nothing pinned yet.</p>
-        <p class="hand">Tap <b>Add</b> below to pin a picture or video!</p>
+        <p class="hand big" data-i18n="nothingPinned">Nothing pinned yet.</p>
+        <p class="hand"><span data-i18n="emptyHint1">Tap </span><b data-i18n="addWord">Add</b><span data-i18n="emptyHint2"> below to pin a picture or video!</span></p>
       </div>
     </div>
 
     <header class="float-top">
-      <h1 class="hand title-pill" id="board-title" role="button" tabindex="0" aria-label="Board name, tap to rename">Pinboard</h1>
-      <button class="icon-btn" id="menu-btn" aria-label="Menu" aria-haspopup="true">
+      <h1 class="hand title-pill" id="board-title" role="button" tabindex="0" data-i18n-aria="boardNameAria" aria-label="Board name, tap to rename">Pinboard</h1>
+      <button class="icon-btn" id="menu-btn" data-i18n-aria="menu" aria-label="Menu" aria-haspopup="true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
       </button>
     </header>
     <div class="menu" id="menu" hidden>
       <p class="muted small" id="menu-who"></p>
-      <button class="menu-item" id="rename-board-btn">Rename the board</button>
-      <button class="menu-item" id="rename-btn">Change my name</button>
-      <button class="menu-item" id="refresh-btn">Refresh</button>
-      <button class="menu-item" id="signout-btn">Sign out</button>
+      <button class="menu-item" id="rename-board-btn" data-i18n="renameBoard">Rename the board</button>
+      <button class="menu-item" id="rename-btn" data-i18n="changeMyName">Change my name</button>
+      <button class="menu-item" id="lang-btn" data-i18n="langSwitch">日本語で表示</button>
+      <button class="menu-item" id="refresh-btn" data-i18n="refresh">Refresh</button>
+      <button class="menu-item" id="signout-btn" data-i18n="signOut">Sign out</button>
     </div>
 
     <div class="zoom-tools">
-      <button class="icon-btn" id="zoom-in" aria-label="Zoom in">
+      <button class="icon-btn" id="zoom-in" data-i18n-aria="zoomIn" aria-label="Zoom in">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
       </button>
-      <button class="icon-btn" id="zoom-out" aria-label="Zoom out">
+      <button class="icon-btn" id="zoom-out" data-i18n-aria="zoomOut" aria-label="Zoom out">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z"/></svg>
       </button>
-      <button class="icon-btn" id="tl-btn" aria-label="Timeline" aria-pressed="false">
+      <button class="icon-btn" id="tl-btn" data-i18n-aria="timeline" aria-label="Timeline" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 3v6l5 3 1-1.7-4-2.4V7z"/></svg>
       </button>
-      <button class="icon-btn" id="zoom-fit" aria-label="Show the whole board">
+      <button class="icon-btn" id="zoom-fit" data-i18n-aria="showWhole" aria-label="Show the whole board">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg>
       </button>
     </div>
@@ -101,27 +103,27 @@
       <span class="small" id="photo-bar-info"></span>
       <button class="chip" id="photo-comments">💬 Comments</button>
       <button class="chip" id="item-date">📅</button>
-      <button class="chip danger" id="photo-delete" hidden>Delete</button>
+      <button class="chip danger" id="photo-delete" data-i18n="delete" hidden>Delete</button>
     </div>
 
     <button class="filter-pill" id="filter-pill" hidden>
       <span id="filter-label"></span>
-      <span class="x" id="filter-clear" role="button" aria-label="Show everything">✕</span>
+      <span class="x" id="filter-clear" role="button" data-i18n-aria="showEverything" aria-label="Show everything">✕</span>
     </button>
 
     <div class="bottom">
       <div class="timeline" id="timeline" hidden>
         <div class="tl-head">
-          <div class="tl-scales" id="tl-scales" role="group" aria-label="Timeline scale">
-            <button data-scale="day">Day</button><button data-scale="week">Week</button><button data-scale="month">Month</button><button data-scale="year">Year</button>
+          <div class="tl-scales" id="tl-scales" role="group" data-i18n-aria="timelineScale" aria-label="Timeline scale">
+            <button data-scale="day" data-i18n="day">Day</button><button data-scale="week" data-i18n="week">Week</button><button data-scale="month" data-i18n="month">Month</button><button data-scale="year" data-i18n="year">Year</button>
           </div>
           <div class="tl-actions">
-            <button class="chip" id="tl-dates" aria-expanded="false">Dates…</button>
-            <button class="chip" id="tl-all">All</button>
+            <button class="chip" id="tl-dates" aria-expanded="false" data-i18n="dates">Dates…</button>
+            <button class="chip" id="tl-all" data-i18n="all">All</button>
           </div>
         </div>
         <div class="tl-nav">
-          <button class="tool-btn" id="tl-prev" aria-label="Earlier">‹</button>
+          <button class="tool-btn" id="tl-prev" data-i18n-aria="earlier" aria-label="Earlier">‹</button>
           <div class="tl-slider" id="tl-slider">
             <span class="tl-bubble" id="tl-b1"></span>
             <span class="tl-bubble" id="tl-b2"></span>
@@ -130,43 +132,43 @@
             <div class="tl-marks" id="tl-marks"></div>
             <div class="tl-track"></div>
             <div class="tl-sel" id="tl-sel"></div>
-            <div class="tl-handle" id="tl-h1" role="slider" tabindex="0" aria-label="Start of the time window"></div>
-            <div class="tl-handle" id="tl-h2" role="slider" tabindex="0" aria-label="End of the time window"></div>
+            <div class="tl-handle" id="tl-h1" role="slider" tabindex="0" data-i18n-aria="startHandle" aria-label="Start of the time window"></div>
+            <div class="tl-handle" id="tl-h2" role="slider" tabindex="0" data-i18n-aria="endHandle" aria-label="End of the time window"></div>
             <div class="tl-ticks" id="tl-ticks"></div>
           </div>
-          <button class="tool-btn" id="tl-next" aria-label="Later">›</button>
+          <button class="tool-btn" id="tl-next" data-i18n-aria="later" aria-label="Later">›</button>
         </div>
         <div class="tl-readout" id="tl-readout"></div>
         <div class="tl-range" id="tl-range" hidden>
-          <label>From <input type="date" id="tl-from"></label>
-          <label>To <input type="date" id="tl-to"></label>
+          <label><span data-i18n="from">From</span> <input type="date" id="tl-from"></label>
+          <label><span data-i18n="to">To</span> <input type="date" id="tl-to"></label>
         </div>
       </div>
       <div class="hint" id="hint" aria-live="polite"></div>
       <div class="draw-tools" id="draw-tools" hidden>
         <div class="swatches" id="swatches"></div>
         <div class="sizes" id="sizes"></div>
-        <button class="tool-btn" id="undo-btn" aria-label="Undo my last line">
+        <button class="tool-btn" id="undo-btn" data-i18n-aria="undo" aria-label="Undo my last line">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 8c-2.6 0-5 1-6.9 2.6L2 7v9h9l-3.6-3.6A8 8 0 0 1 20.1 16l2.4-.8A10.5 10.5 0 0 0 12.5 8z"/></svg>
         </button>
       </div>
       <nav class="modes">
         <button class="mode active" data-mode="move" aria-pressed="true">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 8.5 5.5 10 7l1-1v5H6l1-1-1.5-1.5L2 12l3.5 3.5L7 14l-1-1h5v5l-1-1-1.5 1.5L12 22l3.5-3.5L14 17l-1 1v-5h5l-1 1 1.5 1.5L22 12l-3.5-3.5L17 10l1 1h-5V6l1 1 1.5-1.5z"/></svg>
-          <span>Move</span>
+          <span data-i18n="move">Move</span>
         </button>
         <button class="mode" data-mode="note" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v12l-6 6H4zm10 16 4-4h-4z"/></svg>
-          <span>Note</span>
+          <span data-i18n="note">Note</span>
         </button>
         <button class="mode" data-mode="draw" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17.2 11-11 3.8 3.8-11 11H3zM15.4 4.8l1.8-1.8L21 6.8 19.2 8.6z"/></svg>
-          <span>Draw</span>
+          <span data-i18n="draw">Draw</span>
         </button>
         <label class="mode add">
           <input type="file" id="file-input" accept="image/*,video/*" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
-          <span>Add</span>
+          <span data-i18n="add">Add</span>
         </label>
       </nav>
     </div>
@@ -178,13 +180,13 @@
       <div class="sheet-handle"></div>
       <img id="upload-preview" alt="Picture to pin">
       <video id="upload-video" playsinline muted controls hidden></video>
-      <label>Caption (optional) <input type="text" id="upload-caption" maxlength="200" placeholder="Say something about it"></label>
-      <label>Date <input type="datetime-local" id="upload-date"></label>
+      <label><span data-i18n="captionOptional">Caption (optional)</span> <input type="text" id="upload-caption" maxlength="200" data-i18n-ph="captionPh" placeholder="Say something about it"></label>
+      <label><span data-i18n="date">Date</span> <input type="datetime-local" id="upload-date"></label>
       <p class="small muted" id="upload-date-hint"></p>
       <p class="error" id="upload-error" role="alert"></p>
       <div class="row">
-        <button class="btn" type="button" id="upload-cancel">Cancel</button>
-        <button class="btn primary" type="submit" id="upload-go">Pin it</button>
+        <button class="btn" type="button" id="upload-cancel" data-i18n="cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="upload-go" data-i18n="pinIt">Pin it</button>
       </div>
     </form>
   </div>
@@ -194,10 +196,10 @@
     <form class="sheet" id="note-form">
       <div class="sheet-handle"></div>
       <div class="note-top"><p class="small muted" id="note-author"></p><button class="chip" type="button" id="note-date" hidden>📅</button></div>
-      <textarea id="note-text" maxlength="500" rows="4" class="hand" placeholder="Write your note…"></textarea>
+      <textarea id="note-text" maxlength="500" rows="4" class="hand" data-i18n-ph="notePh" placeholder="Write your note…"></textarea>
       <div class="note-colors" id="note-colors"></div>
       <div class="row">
-        <button class="btn danger" type="button" id="note-delete" hidden>Delete</button>
+        <button class="btn danger" type="button" id="note-delete" data-i18n="delete" hidden>Delete</button>
         <button class="btn" type="button" id="note-cancel">Close</button>
         <button class="btn primary" type="submit" id="note-save">Pin note</button>
       </div>
@@ -211,7 +213,7 @@
         <div class="hand" id="player-caption"></div>
         <div class="small" id="player-meta"></div>
       </div>
-      <button class="icon-btn" id="player-close" aria-label="Close video">
+      <button class="icon-btn" id="player-close" data-i18n-aria="closeVideo" aria-label="Close video">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7l-1.4-1.4L9.2 12 2.9 5.7l1.4-1.4 6.3 6.3 6.3-6.3z"/></svg>
       </button>
     </div>
@@ -224,13 +226,13 @@
     <form class="sheet" id="date-form">
       <div class="sheet-handle"></div>
       <p><b id="date-what"></b></p>
-      <label>Date and time <input type="datetime-local" id="date-input" required></label>
+      <label><span data-i18n="dateTime">Date and time</span> <input type="datetime-local" id="date-input" required></label>
       <p class="small muted" id="date-hint"></p>
       <p class="error" id="date-error" role="alert"></p>
       <div class="row wrap">
         <button class="btn" type="button" id="date-reset"></button>
-        <button class="btn" type="button" id="date-cancel">Cancel</button>
-        <button class="btn primary" type="submit" id="date-save">Save</button>
+        <button class="btn" type="button" id="date-cancel" data-i18n="cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="date-save" data-i18n="save">Save</button>
       </div>
     </form>
   </div>
@@ -239,12 +241,12 @@
   <div class="sheet-backdrop" id="rename-sheet" hidden>
     <form class="sheet" id="rename-form">
       <div class="sheet-handle"></div>
-      <label>Board name <input type="text" id="rename-input" maxlength="60" autocomplete="off" required></label>
-      <p class="small muted">Everyone sees the new name straight away.</p>
+      <label><span data-i18n="boardName">Board name</span> <input type="text" id="rename-input" maxlength="60" autocomplete="off" required></label>
+      <p class="small muted" data-i18n="renameNote">Everyone sees the new name straight away.</p>
       <p class="error" id="rename-error" role="alert"></p>
       <div class="row">
-        <button class="btn" type="button" id="rename-cancel">Cancel</button>
-        <button class="btn primary" type="submit" id="rename-save">Save</button>
+        <button class="btn" type="button" id="rename-cancel" data-i18n="cancel">Cancel</button>
+        <button class="btn primary" type="submit" id="rename-save" data-i18n="save">Save</button>
       </div>
     </form>
   </div>
@@ -259,15 +261,15 @@
           <div class="hand" id="comments-caption"></div>
           <div class="small muted" id="comments-meta"></div>
         </div>
-        <button class="icon-btn flat" id="comments-close" aria-label="Close comments">
+        <button class="icon-btn flat" id="comments-close" data-i18n-aria="closeComments" aria-label="Close comments">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7l-1.4-1.4L9.2 12 2.9 5.7l1.4-1.4 6.3 6.3 6.3-6.3z"/></svg>
         </button>
       </div>
       <ul class="comment-list" id="comment-list" aria-live="polite"></ul>
-      <p class="muted small comments-empty" id="comments-empty">No comments yet. Say something!</p>
+      <p class="muted small comments-empty" id="comments-empty" data-i18n="noComments">No comments yet. Say something!</p>
       <form class="comment-form" id="comment-form">
-        <textarea id="comment-text" rows="1" maxlength="1000" placeholder="Write a comment…" aria-label="Write a comment"></textarea>
-        <button class="btn primary" type="submit" id="comment-send">Send</button>
+        <textarea id="comment-text" rows="1" maxlength="1000" data-i18n-ph="commentPh" data-i18n-aria="commentPh" placeholder="Write a comment…" aria-label="Write a comment"></textarea>
+        <button class="btn primary" type="submit" id="comment-send" data-i18n="send">Send</button>
       </form>
     </div>
   </div>
@@ -277,9 +279,9 @@
   <!-- If the board can't start, say so instead of showing a blank screen. -->
   <div id="boot-error" hidden style="position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:24px;background:#cfe8f7;font:16px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1f2a33;text-align:center">
     <div style="background:#fff;padding:24px;border-radius:16px;max-width:340px;box-shadow:0 8px 24px rgba(0,0,0,.15)">
-      <p style="margin:0 0 8px;font-weight:700;font-size:18px">The board didn’t load</p>
-      <p style="margin:0 0 16px">It may have been updated while you were away. Reloading usually fixes it.</p>
-      <button type="button" onclick="location.replace(location.pathname + '?r=' + Date.now())" style="font:inherit;font-weight:700;color:#fff;background:#e0483b;border:0;border-radius:12px;padding:12px 22px">Reload</button>
+      <p id="boot-error-title" style="margin:0 0 8px;font-weight:700;font-size:18px">The board didn’t load</p>
+      <p id="boot-error-text" style="margin:0 0 16px">It may have been updated while you were away. Reloading usually fixes it.</p>
+      <button type="button" id="boot-error-reload" onclick="location.replace(location.pathname + '?r=' + Date.now())" style="font:inherit;font-weight:700;color:#fff;background:#e0483b;border:0;border-radius:12px;padding:12px 22px">Reload</button>
       <p id="boot-error-detail" style="margin:16px 0 0;font-size:12px;color:#5d6b77;word-break:break-word"></p>
     </div>
   </div>
@@ -294,6 +296,12 @@
         var shown = document.querySelector('.screen:not([hidden])');
         if (shown) return;
         document.getElementById('boot-error-detail').textContent = errors.join(' · ');
+        var ja; try { ja = localStorage.getItem('pinboard-lang'); } catch (e) {}
+        if (ja === 'ja' || (!ja && /^ja/i.test(navigator.language || ''))) {
+          document.getElementById('boot-error-title').textContent = 'ボードを読み込めませんでした';
+          document.getElementById('boot-error-text').textContent = '留守中に更新された可能性があります。再読み込みすると直ることが多いです。';
+          document.getElementById('boot-error-reload').textContent = '再読み込み';
+        }
         document.getElementById('boot-error').hidden = false;
       }, 8000);
     })();
@@ -302,6 +310,6 @@
     document.getElementById('boot-error').hidden = false;
     document.getElementById('boot-error-detail').textContent = 'This browser is too old for the board. Please update your phone, or use Safari or Chrome.';
   </script>
-  <script type="module" src="js/app.js?v=20261204-131649"></script>
+  <script type="module" src="js/app.js?v=20261204-143308"></script>
 </body>
 </html>

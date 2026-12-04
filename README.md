@@ -18,6 +18,7 @@ A private, light-blue pinboard for a group of friends. Pin pictures and video cl
 | **Draw** | Draw with one finger, on a picture or on the board. Use two fingers to move around while drawing. ↶ undoes your last line. |
 | **Comments** | Every picture and clip has its own comment thread. Tap a post, then **💬** in the bar at the top, or tap the 💬 bubble under any post that already has comments. New comments show up for everyone straight away, and you can delete your own. |
 | **Rename the board** | Tap the board's name at the top left (or ⋮ → *Rename the board*). Everyone sees the new name straight away. |
+| **日本語 / English** | Switch the whole board between English and Japanese: **日本語** on the sign-in screen, or ⋮ → **日本語で表示** (**Show in English** to switch back). Each phone remembers its choice, and phones set to Japanese start in Japanese. Captions, notes, comments and the board's name stay as people wrote them. |
 | **Timeline** | Tap 🕒 on the right. Drag the two handles on the time line to choose a window: little date bubbles show where each handle is. Drag the blue part between them to slide the window along, or tap the line to jump there. Things from that time stay bright; everything else fades behind them and can't be tapped. **Day / Week / Month / Year** zooms the line and sets what the handles snap to; ‹ › step the window along; **Dates…** lets you type exact dates; **All** shows everything. Marks on the line show where posts are. |
 | **Dates** | Every picture, video, note and line has a date. Photos and videos use the date they were taken when the file has one (otherwise the upload time), and you can change it before pinning. Change it later with **📅**: tap a picture, tap a note, or tap a line in **Move** mode. Notes and lines on a picture follow its date unless you give them their own. |
 
@@ -81,5 +82,6 @@ Then open <http://localhost:8000>.
 | `js/app.js` | The board: zooming, moving, resizing, notes, drawing, video, live updates |
 | `js/backend.js` | Talks to Supabase (or the local demo) |
 | `js/config.js` | Your Supabase URL and key |
+| `js/i18n.js` | Every word the app shows, in English and Japanese |
 | `supabase/schema.sql` | Database, storage and privacy rules |
 | `tools/bump-version.sh` | Run before committing a change: gives the files a new version so phones never mix old and new copies |

@@ -1,9 +1,10 @@
-import { createBackend } from './backend.js?v=20261204-131649';
-import { BOARD_TITLE, PASSWORD_IS_NUMBER } from './config.js?v=20261204-131649';
+import { createBackend } from './backend.js?v=20261204-143308';
+import { t, lang, setLang, loc, applyStatic } from './i18n.js?v=20261204-143308';
+import { BOARD_TITLE, PASSWORD_IS_NUMBER } from './config.js?v=20261204-143308';
 
 // If the phone kept an older copy of the page while this code is newer (or
 // the other way round), load the page fresh instead of breaking.
-const VERSION = '20261204-131649';
+const VERSION = '20261204-143308';
 {
   const meta = document.querySelector('meta[name="app-version"]');
   const pageVersion = meta && meta.content;
@@ -51,14 +52,19 @@ function show(screenId) {
 }
 
 let toastTimer;
-function toast(msg, ms = 2600) {
-  const t = $('toast');
-  t.textContent = msg; t.hidden = false;
-  // Sit just above whatever is open at the bottom of the screen.
+// Messages sit just above whatever is open at the bottom of the screen.
+function placeToast() {
+  const el = $('toast');
+  if (el.hidden) return;
   const bottom = document.querySelector('#screen-board:not([hidden]) .bottom');
-  t.style.bottom = bottom ? `${window.innerHeight - bottom.getBoundingClientRect().top + 10}px` : '';
+  el.style.bottom = bottom ? `${window.innerHeight - bottom.getBoundingClientRect().top + 10}px` : '';
+}
+function toast(msg, ms = 2600) {
+  const el = $('toast');
+  el.textContent = msg; el.hidden = false;
+  placeToast();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 function hashTilt(id, range) {
@@ -69,15 +75,15 @@ function hashTilt(id, range) {
 
 function timeAgo(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  if (s < 86400 * 7) return `${Math.floor(s / 86400)} d ago`;
-  return new Date(iso).toLocaleDateString();
+  if (s < 60) return t('justNow');
+  if (s < 3600) return t('minAgo', Math.floor(s / 60));
+  if (s < 86400) return t('hAgo', Math.floor(s / 3600));
+  if (s < 86400 * 7) return t('dAgo', Math.floor(s / 86400));
+  return new Date(iso).toLocaleDateString(loc());
 }
 
 function busy(button, on, label) {
-  if (on) { button.dataset.label = button.textContent; button.textContent = label || 'Working…'; }
+  if (on) { button.dataset.label = button.textContent; button.textContent = label || t('working'); }
   else if (button.dataset.label) button.textContent = button.dataset.label;
   button.disabled = on;
 }
@@ -104,7 +110,7 @@ function itemDate(x) {
 function inRange(d) { return !S.filter || (d >= S.filter.from && d < S.filter.to); }
 function photoActive(p) { return inRange(photoDate(p)); }
 function itemActive(x) { return inRange(itemDate(x)); }
-const fmtDate = d => new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtDate = d => new Date(d).toLocaleDateString(loc(), { day: 'numeric', month: 'short', year: 'numeric' });
 function toLocalInput(d) {
   const t = new Date(d), pad = n => String(n).padStart(2, '0');
   return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:${pad(t.getMinutes())}`;
@@ -262,7 +268,7 @@ function stickyEl(n) {
   el.style.background = NOTE_COLORS[n.color] || NOTE_COLORS.yellow;
   el.style.setProperty('--tilt', `${hashTilt(n.id || n.body, 5)}deg`);
   el.setAttribute('role', 'button');
-  el.setAttribute('aria-label', `Note from ${n.author_name || 'someone'}: ${n.body}`);
+  el.setAttribute('aria-label', t('noteFrom', n.author_name || t('someone'), n.body));
   if (!itemActive(n)) el.classList.add('faded');
   if (n.photo_id) { el.style.left = `${n.x * 100}%`; el.style.top = `${n.y * 100}%`; }
   else { el.style.left = `${n.x}px`; el.style.top = `${n.y}px`; }
@@ -280,7 +286,7 @@ function makePhotoEl(p) {
   const img = document.createElement('img'); img.draggable = false;
   if (p.kind === 'video') { root.classList.add('video'); if (p.poster_url) img.src = p.poster_url; else img.hidden = true; }
   else img.src = p.url;
-  img.setAttribute('aria-label', p.caption || (p.kind === 'video' ? 'Pinned video' : 'Pinned picture'));
+  img.setAttribute('aria-label', p.caption || t(p.kind === 'video' ? 'pinnedVideo' : 'pinnedPicture'));
   const svg = document.createElementNS(SVG, 'svg'); svg.setAttribute('class', 'ink-layer');
   svg.setAttribute('preserveAspectRatio', 'none');
   const notes = document.createElement('div'); notes.className = 'notes';
@@ -338,7 +344,7 @@ function fillPhoto(p) {
   e.notes.replaceChildren(...S.notes.filter(n => n.photo_id === p.id).map(stickyEl));
   e.cap.textContent = p.caption || '';
   const sm = document.createElement('small');
-  sm.textContent = `${p.author_name || 'someone'} · ${p.taken_at ? fmtDate(photoDate(p)) : timeAgo(p.created_at)}`;
+  sm.textContent = `${p.author_name || t('someone')} · ${p.taken_at ? fmtDate(photoDate(p)) : timeAgo(p.created_at)}`;
   // Outside the chosen time: the picture fades behind; its own notes and
   // lines fade with it unless they carry a date inside the time.
   const active = photoActive(p);
@@ -351,9 +357,9 @@ function fillPhoto(p) {
     const b = document.createElement('div');
     b.className = 'cbadge';
     b.dataset.photo = p.id;
-    b.textContent = `💬 ${nComments}`;
+    b.textContent = t('commentCount', nComments);
     b.setAttribute('role', 'button');
-    b.setAttribute('aria-label', `${nComments} comment${nComments === 1 ? '' : 's'}`);
+    b.setAttribute('aria-label', t('commentsAria', nComments));
     e.root.append(b);
   }
   e.root.classList.toggle('selected', S.selected === p.id);
@@ -420,7 +426,7 @@ function updateSelectionBar() {
   const st = S.selectedStroke && S.strokes.find(s => s.id === S.selectedStroke);
   if (st) {
     $('photo-bar').hidden = false;
-    $('photo-bar-info').textContent = `Line by ${st.author_name || 'someone'}`;
+    $('photo-bar-info').textContent = t('lineBy', st.author_name || t('someone'));
     $('photo-comments').hidden = true;
     $('item-date').textContent = `📅 ${fmtDate(itemDate(st))}`;
     $('item-date').hidden = !isMine(st);
@@ -430,19 +436,19 @@ function updateSelectionBar() {
   const p = S.selected && photoById(S.selected);
   if (!p) { S.selected = null; $('photo-bar').hidden = true; return; }
   $('photo-bar').hidden = false;
-  $('photo-bar-info').textContent = `${p.caption ? `“${p.caption}” · ` : ''}${p.author_name || 'someone'}`;
+  $('photo-bar-info').textContent = `${p.caption ? `${t('quote', p.caption)} · ` : ''}${p.author_name || t('someone')}`;
   $('photo-delete').hidden = !isMine(p);
   $('photo-comments').hidden = false;
   $('item-date').hidden = false;
   $('item-date').textContent = `📅 ${fmtDate(photoDate(p))}`;
   const n = commentCount(p.id);
-  $('photo-comments').textContent = n ? `💬 ${n}` : '💬 Comment';
+  $('photo-comments').textContent = n ? t('commentCount', n) : t('commentButton');
 }
 
 $('photo-delete').addEventListener('click', async () => {
   const st = S.selectedStroke && S.strokes.find(s => s.id === S.selectedStroke);
   if (st) {
-    if (!confirm('Delete this line?')) return;
+    if (!confirm(t('deleteLine'))) return;
     try {
       await api.deleteStroke(st.id);
       S.strokes = S.strokes.filter(s => s !== st);
@@ -452,7 +458,7 @@ $('photo-delete').addEventListener('click', async () => {
     return;
   }
   const p = S.selected && photoById(S.selected);
-  if (!p || !confirm('Delete this picture with its notes and drawings?')) return;
+  if (!p || !confirm(t('deletePicture'))) return;
   try {
     await api.deletePhoto(p);
     S.photos = S.photos.filter(x => x.id !== p.id);
@@ -461,7 +467,7 @@ $('photo-delete').addEventListener('click', async () => {
     S.comments = S.comments.filter(c => c.photo_id !== p.id);
     S.selected = null;
     renderAll();
-    toast('Picture removed.');
+    toast(t('pictureRemoved'));
   } catch (err) { toast(err.message, 4000); }
 });
 
@@ -496,7 +502,7 @@ function onLive(msg) {
   const e = photoEls.get(p.id);
   if (!e) return;
   e.root.classList.add('remote');
-  e.root.dataset.mover = String(msg.by || 'Someone').slice(0, 40);
+  e.root.dataset.mover = t('isMoving', String(msg.by || t('someone')).slice(0, 40));
   clearTimeout(remoteTimers.get(p.id));
   remoteTimers.set(p.id, setTimeout(() => e.root.classList.remove('remote'), 900));
 }
@@ -664,7 +670,7 @@ async function savePhoto(p, withZ) {
   const fields = { x: r1(p.x), y: r1(p.y), w: r1(p.w), rot: r1(p.rot) };
   if (withZ) fields.z = p.z;
   try { await api.updatePhoto(p.id, fields); }
-  catch (err) { toast(`Couldn’t save the move: ${err.message}`, 4000); }
+  catch (err) { toast(t('couldntSaveMove', err.message), 4000); }
 }
 
 function tap(gest, e) {
@@ -691,8 +697,8 @@ let playerOpenedAt = 0;
 function openPlayer(p) {
   const v = $('player-video');
   playing = p;
-  $('player-caption').textContent = p.caption || 'Video';
-  $('player-meta').textContent = `${p.author_name || 'someone'} · ${p.taken_at ? fmtDate(photoDate(p)) : timeAgo(p.created_at)}`;
+  $('player-caption').textContent = p.caption || t('video');
+  $('player-meta').textContent = `${p.author_name || t('someone')} · ${p.taken_at ? fmtDate(photoDate(p)) : timeAgo(p.created_at)}`;
   $('player').hidden = false;
   playerOpenedAt = performance.now();
   // Needed to grab a still picture from the clip (the storage allows it).
@@ -716,7 +722,7 @@ $('player').addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('player').hidden) closePlayer(); });
 $('player-video').addEventListener('error', () => {
-  if (playing) toast('This phone can’t play that clip. It may be in a format only some phones support.', 4500);
+  if (playing) toast(t('cantPlay'), 4500);
 });
 // A clip without a still picture gets one from the first moment it plays.
 $('player-video').addEventListener('timeupdate', async () => {
@@ -787,7 +793,7 @@ async function finishStroke() {
   } catch (err) {
     S.strokes = S.strokes.filter(x => x !== local);
     renderSoon();
-    toast(`Couldn’t save that line: ${err.message}`, 4000);
+    toast(t('couldntSaveLine', err.message), 4000);
   }
 }
 
@@ -810,7 +816,8 @@ $('undo-btn').addEventListener('click', async () => {
 for (const color of INK_COLORS) {
   const b = document.createElement('button');
   b.style.background = color;
-  b.setAttribute('aria-label', `Pen colour ${color}`);
+  b.dataset.i18nAriaColor = color;
+  b.setAttribute('aria-label', t('penColour', color));
   b.setAttribute('aria-pressed', String(color === S.inkColor));
   b.addEventListener('click', () => {
     S.inkColor = color;
@@ -823,7 +830,8 @@ INK_SIZES.forEach((size, i) => {
   const dot = document.createElement('span');
   dot.style.width = dot.style.height = `${5 + i * 6}px`;
   b.append(dot);
-  b.setAttribute('aria-label', ['Thin pen', 'Medium pen', 'Thick pen'][i]);
+  b.dataset.pen = String(i);
+  b.setAttribute('aria-label', t('pens')[i]);
   b.setAttribute('aria-pressed', String(size === S.inkSize));
   b.addEventListener('click', () => {
     S.inkSize = size;
@@ -835,20 +843,13 @@ INK_SIZES.forEach((size, i) => {
 // ---------------------------------------------------------------------------
 // Modes
 
-const HINTS = {
-  move: 'Drag to look around · pinch to zoom · tap a picture to resize it, tap a video to play it',
-  selected: 'Drag to move · drag a corner or pinch to resize · 💬 to comment',
-  note: 'Tap anywhere to stick a note',
-  draw: 'Draw with one finger · two fingers to move around',
-  line: 'Line selected · 📅 to change its date',
-  timeline: 'Pick a time · everything else fades behind',
-};
+// Hints come from the translations: hint_move, hint_selected, …
 let hintTimer;
 function showHint() {
   const key = !$('timeline').hidden ? 'timeline'
     : S.mode === 'move' && S.selectedStroke ? 'line'
     : S.mode === 'move' && S.selected ? 'selected' : S.mode;
-  $('hint').textContent = HINTS[key];
+  $('hint').textContent = t(`hint_${key}`);
   clearTimeout(hintTimer);
   hintTimer = setTimeout(() => { $('hint').textContent = ''; }, 5000);
 }
@@ -899,12 +900,12 @@ function openNoteSheet(note, at) {
   ta.readOnly = !mine;
   $('note-colors').hidden = !mine;
   $('note-save').hidden = !mine;
-  $('note-save').textContent = note ? 'Save' : 'Pin note';
+  $('note-save').textContent = note ? t('save') : t('pinNote');
   $('note-delete').hidden = !(note && mine);
-  $('note-cancel').textContent = mine ? 'Cancel' : 'Close';
+  $('note-cancel').textContent = mine ? t('cancel') : t('close');
   $('note-author').textContent = note
-    ? `${note.author_name || 'someone'} · ${timeAgo(note.created_at || new Date().toISOString())}`
-    : (at.photo_id ? 'New note on this picture' : 'New note on the board');
+    ? `${note.author_name || t('someone')} · ${timeAgo(note.created_at || new Date().toISOString())}`
+    : (at.photo_id ? t('newNotePicture') : t('newNoteBoard'));
   $('note-date').hidden = !(note && mine && note.id);
   if (note) $('note-date').textContent = `📅 ${fmtDate(itemDate(note))}`;
   pickNoteColor(note ? (note.color in NOTE_COLORS ? note.color : 'yellow') : noteColor);
@@ -923,7 +924,7 @@ $('note-form').addEventListener('submit', async e => {
   const body = $('note-text').value.trim();
   if (!body || !noteTarget) return;
   const btn = $('note-save');
-  busy(btn, true, 'Saving…');
+  busy(btn, true, t('saving'));
   try {
     if (noteTarget.note) {
       const n = noteTarget.note;
@@ -936,7 +937,7 @@ $('note-form').addEventListener('submit', async e => {
     }
     renderAll();
     closeNoteSheet();
-  } catch (err) { toast(`Couldn’t save the note: ${err.message}`, 4000); }
+  } catch (err) { toast(t('couldntSaveNote', err.message), 4000); }
   finally { busy(btn, false); }
 });
 
@@ -959,7 +960,7 @@ async function dropNote() {
   else Object.assign(n, { photo_id: null, x: r1(g.ax), y: r1(g.ay) });
   renderAll();
   try { await api.updateNote(n.id, { photo_id: n.photo_id, x: n.x, y: n.y }); }
-  catch (err) { Object.assign(n, before); renderAll(); toast(`Couldn’t move the note: ${err.message}`, 4000); }
+  catch (err) { Object.assign(n, before); renderAll(); toast(t('couldntMoveNote', err.message), 4000); }
 }
 
 // ---------------------------------------------------------------------------
@@ -971,8 +972,8 @@ let commentsOpenedAt = 0;
 function openComments(p) {
   commentsFor = p.id;
   $('comments-thumb').src = p.kind === 'video' ? (p.poster_url || '') : (p.url || '');
-  $('comments-caption').textContent = p.caption || (p.kind === 'video' ? 'Video' : 'Picture');
-  $('comments-meta').textContent = `Pinned by ${p.author_name || 'someone'} · ${timeAgo(p.created_at)}`;
+  $('comments-caption').textContent = p.caption || t(p.kind === 'video' ? 'video' : 'picture');
+  $('comments-meta').textContent = `${t('pinnedBy', p.author_name || t('someone'))} · ${timeAgo(p.created_at)}`;
   $('comment-text').value = '';
   sizeCommentBox();
   $('comments-sheet').hidden = false;
@@ -998,7 +999,7 @@ function renderComments() {
     li.className = `comment${isMine(c) ? ' mine' : ''}`;
     const who = document.createElement('div');
     who.className = 'who';
-    who.textContent = c.author_name || 'someone';
+    who.textContent = c.author_name || t('someone');
     const when = document.createElement('span');
     when.className = 'when';
     when.textContent = timeAgo(c.created_at || new Date().toISOString());
@@ -1009,7 +1010,7 @@ function renderComments() {
     li.append(who, text);
     if (isMine(c) && c.id) {
       const del = document.createElement('button');
-      del.type = 'button'; del.className = 'del'; del.textContent = 'Delete';
+      del.type = 'button'; del.className = 'del'; del.textContent = t('delete');
       del.addEventListener('click', () => deleteComment(c));
       li.append(del);
     }
@@ -1020,7 +1021,7 @@ function renderComments() {
 }
 
 async function deleteComment(c) {
-  if (!confirm('Delete your comment?')) return;
+  if (!confirm(t('deleteComment'))) return;
   try {
     await api.deleteComment(c.id);
     S.comments = S.comments.filter(x => x.id !== c.id);
@@ -1052,7 +1053,7 @@ $('comment-form').addEventListener('submit', async e => {
     renderComments();
     $('comment-list').scrollTop = $('comment-list').scrollHeight;
     renderSoon();
-  } catch (err) { toast(`Couldn’t send: ${err.message}`, 4500); }
+  } catch (err) { toast(t('couldntSend', err.message), 4500); }
   finally { busy(btn, false); }
 });
 
@@ -1088,27 +1089,27 @@ function periodAdd(scale, start, n) {
 function unitText(unit, t) {
   const d = new Date(t);
   if (unit === 'year') return String(d.getFullYear());
-  if (unit === 'month') return d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  if (unit === 'month') return d.toLocaleDateString(loc(), { month: 'short', year: 'numeric' });
+  return d.toLocaleDateString(loc(), { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function filterLabel(f) {
   if (!f) return '';
-  const L = (d, o) => new Date(d).toLocaleDateString(undefined, o);
+  const L = (d, o) => new Date(d).toLocaleDateString(loc(), o);
   const unit = f.scale || 'day', single = f.to === periodAdd(unit, f.from, 1);
   if (single) {
     if (unit === 'day') return L(f.from, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-    if (unit === 'week') return `Week of ${L(f.from, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    if (unit === 'week') return t('weekOf', L(f.from, { day: 'numeric', month: 'short', year: 'numeric' }));
     if (unit === 'month') return L(f.from, { month: 'long', year: 'numeric' });
     return String(new Date(f.from).getFullYear());
   }
   const end = f.to - 1, sameYear = new Date(f.from).getFullYear() === new Date(end).getFullYear();
-  if (unit === 'year') return `${new Date(f.from).getFullYear()} – ${new Date(end).getFullYear()}`;
+  if (unit === 'year') return `${new Date(f.from).getFullYear()}${t('rangeSep')}${new Date(end).getFullYear()}`;
   if (unit === 'month') return sameYear
-    ? `${L(f.from, { month: 'short' })} – ${L(end, { month: 'short', year: 'numeric' })}`
-    : `${unitText('month', f.from)} – ${unitText('month', end)}`;
+    ? `${L(f.from, { month: 'short' })}${t('rangeSep')}${L(end, { month: 'short', year: 'numeric' })}`
+    : `${unitText('month', f.from)}${t('rangeSep')}${unitText('month', end)}`;
   return sameYear
-    ? `${L(f.from, { day: 'numeric', month: 'short' })} – ${L(end, { day: 'numeric', month: 'short', year: 'numeric' })}`
-    : `${unitText('day', f.from)} – ${unitText('day', end)}`;
+    ? `${L(f.from, { day: 'numeric', month: 'short' })}${t('rangeSep')}${L(end, { day: 'numeric', month: 'short', year: 'numeric' })}`
+    : `${unitText('day', f.from)}${t('rangeSep')}${unitText('day', end)}`;
 }
 
 function allDates() {
@@ -1176,7 +1177,7 @@ function ensureAxisShowsWindow() {
 }
 
 function windowLabel(f) {
-  if (!f) return 'Everything';
+  if (!f) return t('everything');
   return filterLabel(f);
 }
 function windowFor(from, to) { return { scale: S.tlScale, from, to }; }
@@ -1235,8 +1236,8 @@ function drawSlider() {
     const yearStart = d.getMonth() === 0 && d.getDate() === 1;
     let text;
     if (unit === 'year' || (unit === 'month' && yearStart)) text = String(d.getFullYear());
-    else if (unit === 'month') text = d.toLocaleDateString(undefined, { month: 'short' });
-    else text = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    else if (unit === 'month') text = d.toLocaleDateString(loc(), { month: 'short' });
+    else text = d.toLocaleDateString(loc(), { day: 'numeric', month: 'short' });
     cands.push({ tx, text, strong: unit !== 'year' && yearStart, rank: yearStart ? 0 : 1 });
   }
   const gap = unit === 'year' || unit === 'month' ? 32 : 48, placed = [];
@@ -1253,7 +1254,7 @@ function drawSlider() {
   placeBubbles(f, x1, x2, W);
 
   const posts = S.photos.filter(p => inRange(photoDate(p))).length;
-  $('tl-readout').textContent = `${windowLabel(S.filter)} · ${posts} post${posts === 1 ? '' : 's'}`;
+  $('tl-readout').textContent = `${windowLabel(S.filter)} · ${t('posts', posts)}`;
 }
 
 // Date bubbles over the two handles; they merge into one when close together.
@@ -1265,7 +1266,7 @@ function put0(b, text, x, W) {
 }
 function placeBubbles(f, x1, x2, W) {
   const b1 = $('tl-b1'), b2 = $('tl-b2');
-  if (!S.filter) { put0(b1, 'Everything', (x1 + x2) / 2, W); b2.hidden = true; return; }
+  if (!S.filter) { put0(b1, t('everything'), (x1 + x2) / 2, W); b2.hidden = true; return; }
   const a = bubbleText(f.from), z = bubbleText(f.to - 1);
   const put = (b, text, x) => {
     b.hidden = false; b.textContent = text;
@@ -1276,7 +1277,7 @@ function placeBubbles(f, x1, x2, W) {
   };
   if (a === z) { put(b1, a, (x1 + x2) / 2); b2.hidden = true; return; }
   const r1 = put(b1, a, x1), r2 = put(b2, z, x2);
-  if (r1.r + 4 > r2.l) { put(b1, S.filter ? filterLabel(S.filter) : `${a} – ${z}`, (x1 + x2) / 2); b2.hidden = true; }
+  if (r1.r + 4 > r2.l) { put(b1, S.filter ? filterLabel(S.filter) : `${a}${t('rangeSep')}${z}`, (x1 + x2) / 2); b2.hidden = true; }
 }
 
 // Dragging: either handle, the window between them, or a tap on the line.
@@ -1359,6 +1360,7 @@ function toggleTimeline(open = $('timeline').hidden) {
   axis = null;
   renderTimeline();
   showHint();
+  placeToast();
 }
 $('tl-btn').addEventListener('click', () => toggleTimeline());
 $('filter-pill').addEventListener('click', e => {
@@ -1424,12 +1426,12 @@ let dateOpenedAt = 0;
 function openDateSheet(kind, item) {
   dateTarget = { kind, item };
   const attached = kind !== 'photo' && item.photo_id;
-  $('date-what').textContent = { photo: item.kind === 'video' ? 'Date of this video' : 'Date of this picture', note: 'Date of this note', stroke: 'Date of this line' }[kind];
+  $('date-what').textContent = t(kind === 'photo' && item.kind === 'video' ? 'dateOf_video' : `dateOf_${kind}`);
   $('date-input').value = toLocalInput(kind === 'photo' ? photoDate(item) : itemDate(item));
   $('date-hint').textContent = kind === 'photo'
-    ? 'Notes and lines on it follow this date, unless they have their own.'
-    : attached ? 'Leave it to follow the picture, or give it its own date.' : '';
-  $('date-reset').textContent = attached ? 'Follow the picture' : 'Use the posting date';
+    ? t('dateHintPhoto')
+    : attached ? t('dateHintAttached') : '';
+  $('date-reset').textContent = attached ? t('followPicture') : t('usePostingDate');
   $('date-reset').hidden = !item.taken_at;
   $('date-error').textContent = '';
   $('date-sheet').hidden = false;
@@ -1448,13 +1450,13 @@ async function saveDate(taken_at) {
     renderAll();
     if (kind === 'note' && !$('note-sheet').hidden) $('note-date').textContent = `📅 ${fmtDate(itemDate(item))}`;
     const d = kind === 'photo' ? photoDate(item) : itemDate(item);
-    if (!inRange(d)) toast(`Dated ${fmtDate(d)}: outside the time you're viewing.`, 3500);
+    if (!inRange(d)) toast(t('datedOutside', fmtDate(d)), 3500);
   } catch (err) { item.taken_at = before; $('date-error').textContent = err.message; }
 }
 $('date-form').addEventListener('submit', e => {
   e.preventDefault();
   const iso = fromLocalInput($('date-input').value);
-  if (!iso) { $('date-error').textContent = 'Pick a date.'; return; }
+  if (!iso) { $('date-error').textContent = t('pickDate'); return; }
   saveDate(iso);
 });
 $('date-reset').addEventListener('click', () => saveDate(null));
@@ -1558,8 +1560,8 @@ $('file-input').addEventListener('change', async e => {
     pending.detected = !!found;
     $('upload-date').value = toLocalInput(found || dateForNewThing() || Date.now());
     $('upload-date-hint').textContent = found
-      ? `Date taken, read from the ${isVideo ? 'video' : 'photo'}. Change it if it's wrong.`
-      : 'No date found in the file, so it uses now. Change it if you like.';
+      ? t('dateFromFile', isVideo)
+      : t('noDateInFile');
     $('upload-sheet').hidden = false;
   } catch (err) { toast(err.message, 4500); }
 });
@@ -1578,14 +1580,14 @@ function shrinkImage(file, maxSide, quality) {
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
       c.toBlob(blob => {
-        if (!blob) { reject(new Error('Could not prepare that picture.')); return; }
+        if (!blob) { reject(new Error(t('couldntPrepare'))); return; }
         resolve({
           media: { blob, contentType: 'image/jpeg', ext: 'jpg', kind: 'image', poster: null },
           width: w, height: h, previewUrl: URL.createObjectURL(blob),
         });
       }, 'image/jpeg', quality);
     };
-    img.onerror = () => { URL.revokeObjectURL(src); reject(new Error('That file isn’t a picture this browser can open.')); };
+    img.onerror = () => { URL.revokeObjectURL(src); reject(new Error(t('notAPicture'))); };
     img.src = src;
   });
 }
@@ -1594,7 +1596,7 @@ function shrinkImage(file, maxSide, quality) {
 // size and grab a still frame to show on the board before it plays.
 function prepareVideo(file) {
   if (file.size > MAX_VIDEO_MB * 1024 * 1024) {
-    return Promise.reject(new Error(`That clip is ${Math.round(file.size / 1048576)} MB; the limit is ${MAX_VIDEO_MB} MB. Try a shorter clip.`));
+    return Promise.reject(new Error(t('clipTooBig', Math.round(file.size / 1048576), MAX_VIDEO_MB)));
   }
   const ext = (file.name.match(/\.([a-z0-9]+)$/i) || [, 'mp4'])[1].toLowerCase();
   const contentType = file.type || (ext === 'mov' ? 'video/quicktime' : ext === 'webm' ? 'video/webm' : 'video/mp4');
@@ -1656,7 +1658,7 @@ $('upload-form').addEventListener('submit', async e => {
   e.preventDefault();
   if (!pending) return;
   const btn = $('upload-go');
-  busy(btn, true, pending.media.kind === 'video' ? 'Uploading video…' : 'Pinning…');
+  busy(btn, true, pending.media.kind === 'video' ? t('uploadingVideo') : t('pinning'));
   try {
     // Pin it in the middle of what you're looking at, a little askew.
     const r = vpRect();
@@ -1675,7 +1677,7 @@ $('upload-form').addEventListener('submit', async e => {
     S.selected = row.id;
     renderAll();
     showHint();
-    toast(photoActive(row) ? 'Pinned!' : `Pinned, dated ${fmtDate(photoDate(row))}: outside the time you're viewing.`, 3500);
+    toast(photoActive(row) ? t('pinned') : t('pinnedOutside', fmtDate(photoDate(row))), 3500);
   } catch (err) { $('upload-error').textContent = err.message; }
   finally { busy(btn, false); }
 });
@@ -1683,10 +1685,18 @@ $('upload-form').addEventListener('submit', async e => {
 // ---------------------------------------------------------------------------
 // Loading and saved changes from friends
 
+// The board's name is what people typed; only the untouched default name is
+// shown in the chosen language.
+let rawTitle = null;
+function shownTitle(title) {
+  const name = (title || '').trim();
+  return !name || name === BOARD_TITLE ? t('defaultTitle') : name;
+}
 function applyTitle(title) {
-  const t = (title || BOARD_TITLE).trim() || BOARD_TITLE;
-  $('board-title').textContent = t;
-  document.title = t;
+  rawTitle = title;
+  const name = shownTitle(title);
+  $('board-title').textContent = name;
+  document.title = name;
 }
 
 async function loadTitle() {
@@ -1715,8 +1725,8 @@ $('rename-form').addEventListener('submit', async e => {
   const title = $('rename-input').value.trim().slice(0, 60);
   if (!title) return;
   const btn = $('rename-save');
-  busy(btn, true, 'Saving…');
-  try { await api.setTitle(title); applyTitle(title); closeRename(); toast('Board renamed.'); }
+  busy(btn, true, t('saving'));
+  try { await api.setTitle(title); applyTitle(title); closeRename(); toast(t('boardRenamed')); }
   catch (err) { $('rename-error').textContent = err.message; }
   finally { busy(btn, false); }
 });
@@ -1733,7 +1743,7 @@ async function loadBoard(first) {
       try { saved = JSON.parse(localStorage.getItem('pinboard-view') || 'null'); } catch { /* fine */ }
       if (saved && Number.isFinite(saved.scale)) { S.view = saved; applyView(); } else fitAll();
     }
-  } catch (err) { toast(`Couldn’t load the board: ${err.message}`, 4000); }
+  } catch (err) { toast(t('couldntLoad', err.message), 4000); }
 }
 
 // Links to private pictures last an hour. Renew them quietly every so often,
@@ -1772,9 +1782,9 @@ const busyIds = () => new Set(g && g.photo && g.type !== 'pending' ? [g.photo.id
 
 async function onChange(table, type, row, old) {
   if (table === 'board_settings') {
-    if (row && row.title && row.title !== $('board-title').textContent) {
+    if (row && row.title && row.title !== rawTitle) {
       applyTitle(row.title);
-      if (row.updated_by && row.updated_by !== (me() && me().name)) toast(`${row.updated_by} renamed the board.`);
+      if (row.updated_by && row.updated_by !== (me() && me().name)) toast(t('renamedBy', row.updated_by));
     }
     return;
   }
@@ -1824,14 +1834,14 @@ async function onChange(table, type, row, old) {
 // Start-up and sign-in
 
 async function boot() {
-  document.title = BOARD_TITLE;
-  for (const el of document.querySelectorAll('.board-title')) el.textContent = BOARD_TITLE;
-  $('board-title').textContent = BOARD_TITLE;
+  applyStatic();
+  document.title = shownTitle(null);
+  for (const el of document.querySelectorAll('.board-title')) el.textContent = shownTitle(null);
   try {
     api = await createBackend();
   } catch {
     show('screen-login');
-    $('login-error').textContent = 'Could not reach the board. Check your connection and reload.';
+    $('login-error').textContent = t('cantReach');
     return;
   }
   if (api.mode === 'demo') {
@@ -1862,7 +1872,7 @@ $('login-form').addEventListener('submit', async e => {
   e.preventDefault();
   const btn = $('login-form').querySelector('.primary');
   $('login-error').textContent = '';
-  busy(btn, true, 'Signing in…');
+  busy(btn, true, t('signingIn'));
   try {
     await api.signIn($('login-password').value.trim());
     $('login-password').value = '';
@@ -1876,7 +1886,7 @@ $('name-form').addEventListener('submit', async e => {
   const name = $('name-input').value.trim();
   if (!name) return;
   const btn = $('name-form').querySelector('.primary');
-  busy(btn, true, 'Saving…');
+  busy(btn, true, t('saving'));
   try { await api.setName(name); route(); }
   catch (err) { $('name-error').textContent = err.message; }
   finally { busy(btn, false); }
@@ -1887,9 +1897,23 @@ $('menu-btn').addEventListener('click', e => {
   const m = $('menu');
   m.hidden = !m.hidden;
   const u = me();
-  $('menu-who').textContent = u ? `You’re ${u.name}` : '';
+  $('menu-who').textContent = u ? t('youAre', u.name) : '';
 });
 document.addEventListener('click', e => { if (!$('menu').contains(e.target)) $('menu').hidden = true; });
+// Switch between English and Japanese.
+function switchLanguage() {
+  setLang(lang === 'ja' ? 'en' : 'ja');
+  for (const el of document.querySelectorAll('.board-title')) el.textContent = shownTitle(null);
+  applyTitle(rawTitle);
+  for (const b of $('sizes').children) b.setAttribute('aria-label', t('pens')[+b.dataset.pen]);
+  for (const b of $('swatches').children) b.setAttribute('aria-label', t('penColour', b.dataset.i18nAriaColor));
+  if (me() && !$('screen-board').hidden) { renderAll(); showHint(); }
+  if (!$('comments-sheet').hidden) renderComments();
+  $('menu').hidden = true;
+}
+$('lang-btn').addEventListener('click', switchLanguage);
+$('lang-login').addEventListener('click', switchLanguage);
+
 $('rename-btn').addEventListener('click', () => { $('menu').hidden = true; $('name-input').value = me().name; show('screen-name'); });
 $('refresh-btn').addEventListener('click', () => { $('menu').hidden = true; loadBoard(false); });
 $('signout-btn').addEventListener('click', async () => {
