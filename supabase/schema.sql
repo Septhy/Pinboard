@@ -114,7 +114,7 @@ revoke all on public.photos, public.notes, public.strokes, public.comments from 
 -- Any member may move, resize, tilt, bring forward or re-date ANY picture, but
 -- only those columns: captions, files and authors stay with whoever posted it.
 revoke update on public.photos from authenticated, anon;
-grant update (x, y, w, rot, z, taken_at) on public.photos to authenticated;
+grant update (x, y, w, rot, z, taken_at, poster_path) on public.photos to authenticated;
 drop policy if exists "owner edits" on public.photos;
 drop policy if exists "members arrange photos" on public.photos;
 create policy "members arrange photos" on public.photos for update to authenticated

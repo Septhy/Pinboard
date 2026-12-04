@@ -13,7 +13,7 @@ A private, light-blue pinboard for a group of friends. Pin pictures and video cl
 | | |
 |---|---|
 | **Add** | Take a photo or video, or choose one. It's pinned in the middle of what you're looking at. |
-| **Move** | Drag the empty board to look around, and pinch to zoom. Drag any picture to move it; it comes to the front. Tap a picture to select it, then drag a blue corner or pinch it with two fingers to resize it (pinching also tilts it). Tap a video to play or pause it. |
+| **Move** | Drag the empty board to look around, and pinch to zoom. Drag any picture to move it; it comes to the front. Tap a picture to select it, then drag a blue corner or pinch it with two fingers to resize it (pinching also tilts it). Tap a video to open it in the player (one clip at a time, with play, pause and scrub controls; ✕ closes it). |
 | **Note** | Tap anywhere to stick a note: on a picture (it moves and resizes with the picture) or on the board. Drag your own notes to move them, even from one picture to another. Tap a note to read, edit or delete it. |
 | **Draw** | Draw with one finger, on a picture or on the board. Use two fingers to move around while drawing. ↶ undoes your last line. |
 | **Comments** | Every picture and clip has its own comment thread. Tap a post, then **💬** in the bar at the top, or tap the 💬 bubble under any post that already has comments. New comments show up for everyone straight away, and you can delete your own. |

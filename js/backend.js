@@ -1,6 +1,6 @@
 // Data layer. Talks to Supabase when configured, otherwise runs a local demo
 // that keeps everything in this browser only.
-import { SUPABASE_URL, SUPABASE_ANON_KEY, GROUP_EMAIL, PASSWORD_PREFIX } from './config.js?v=20261129-200937';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, GROUP_EMAIL, PASSWORD_PREFIX } from './config.js?v=20261204-131649';
 
 // Links to the private files stop working after an hour; the board renews
 // them while it is open, so a copied link soon goes dead.
@@ -141,6 +141,17 @@ class SupabaseBackend {
   async updatePhoto(id, fields) {
     const { error } = await this.sb.from('photos').update(fields).eq('id', id);
     fail(error);
+  }
+
+  // A still picture for a clip that was posted without one.
+  async savePoster(photo, blob) {
+    const path = `${this._user.id}/poster-${photo.id}-${Date.now()}.jpg`;
+    const up = await this.sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg' });
+    fail(up.error);
+    const { error } = await this.sb.from('photos').update({ poster_path: path }).eq('id', photo.id);
+    if (error) { await this.sb.storage.from('photos').remove([path]); fail(error); }
+    const [signed] = await this.signUrls([{ ...photo, poster_path: path }]);
+    return { poster_path: path, poster_url: signed.poster_url };
   }
 
   async deletePhoto(photo) {
@@ -311,6 +322,15 @@ class DemoBackend {
     try { this._save(); } catch (e) { this.db.photos.pop(); throw e; }
     this._emit('photos', 'INSERT', { id: row.id }, null);
     return { ...row };
+  }
+
+  async savePoster(photo, blob) {
+    const poster_url = await new Promise((res, rej) => {
+      const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob);
+    });
+    const p = this.db.photos.find(x => x.id === photo.id);
+    if (p) { p.poster_url = poster_url; this._save(); }
+    return { poster_path: null, poster_url };
   }
 
   async updatePhoto(id, fields) {

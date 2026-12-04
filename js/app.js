@@ -1,9 +1,9 @@
-import { createBackend } from './backend.js?v=20261129-200937';
-import { BOARD_TITLE, PASSWORD_IS_NUMBER } from './config.js?v=20261129-200937';
+import { createBackend } from './backend.js?v=20261204-131649';
+import { BOARD_TITLE, PASSWORD_IS_NUMBER } from './config.js?v=20261204-131649';
 
 // If the phone kept an older copy of the page while this code is newer (or
 // the other way round), load the page fresh instead of breaking.
-const VERSION = '20261129-200937';
+const VERSION = '20261204-131649';
 {
   const meta = document.querySelector('meta[name="app-version"]');
   const pageVersion = meta && meta.content;
@@ -274,23 +274,12 @@ function makePhotoEl(p) {
   root.className = 'photo';
   root.dataset.id = p.id;
   const frame = document.createElement('div'); frame.className = 'frame';
-  let img;
-  if (p.kind === 'video') {
-    img = document.createElement('video');
-    img.playsInline = true; img.loop = true; img.preload = 'metadata';
-    // No download button, picture-in-picture or casting.
-    img.setAttribute('controlslist', 'nodownload noplaybackrate noremoteplayback');
-    img.disablePictureInPicture = true; img.setAttribute('disablepictureinpicture', '');
-    img.disableRemotePlayback = true; img.setAttribute('disableremoteplayback', '');
-    img.setAttribute('playsinline', '');
-    if (p.poster_url) img.poster = p.poster_url;
-    img.src = p.url;
-    img.addEventListener('play', () => root.classList.add('playing'));
-    img.addEventListener('pause', () => root.classList.remove('playing'));
-  } else {
-    img = document.createElement('img'); img.draggable = false;
-    img.src = p.url;
-  }
+  // Videos show only a still picture on the board. Live video players inside a
+  // zoomed, moving board crash iPhone Safari, so clips play in a separate
+  // player (openPlayer) with just one video loaded at a time.
+  const img = document.createElement('img'); img.draggable = false;
+  if (p.kind === 'video') { root.classList.add('video'); if (p.poster_url) img.src = p.poster_url; else img.hidden = true; }
+  else img.src = p.url;
   img.setAttribute('aria-label', p.caption || (p.kind === 'video' ? 'Pinned video' : 'Pinned picture'));
   const svg = document.createElementNS(SVG, 'svg'); svg.setAttribute('class', 'ink-layer');
   svg.setAttribute('preserveAspectRatio', 'none');
@@ -299,12 +288,15 @@ function makePhotoEl(p) {
   const ppin = document.createElement('div'); ppin.className = 'ppin';
   root.append(frame, img, svg, notes, cap, ppin);
   if (p.kind === 'video') {
+    const tile = document.createElement('div');
+    tile.className = 'vtile';
+    root.insertBefore(tile, img);
     const play = document.createElement('div');
     play.className = 'play';
     play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l15 8-15 8z"/></svg>';
     root.insertBefore(play, svg);
   }
-  const els = { root, frame, img, svg, notes, cap, ppin, url: p.url };
+  const els = { root, frame, img, svg, notes, cap, ppin, url: p.url, poster: p.poster_url || '' };
   photoEls.set(p.id, els);
   $('photos-layer').append(root);
   return els;
@@ -331,10 +323,14 @@ function placePhoto(p) {
 
 function fillPhoto(p) {
   const e = photoEls.get(p.id) || makePhotoEl(p);
-  if (e.url !== p.url && p.url) {
-    // Signed links were renewed: swap them in without restarting a playing clip.
-    if (p.kind !== 'video' || e.img.paused) e.img.src = p.url;
-    if (p.kind === 'video' && p.poster_url) e.img.poster = p.poster_url;
+  if (p.kind === 'video') {
+    if ((p.poster_url || '') !== e.poster) {
+      e.poster = p.poster_url || '';
+      if (e.poster) { e.img.src = e.poster; e.img.hidden = false; } else e.img.hidden = true;
+    }
+    e.url = p.url;
+  } else if (e.url !== p.url && p.url) {
+    e.img.src = p.url;   // signed links were renewed
     e.url = p.url;
   }
   e.svg.setAttribute('viewBox', `0 0 1000 ${1000 * p.height / p.width}`);
@@ -347,7 +343,7 @@ function fillPhoto(p) {
   // lines fade with it unless they carry a date inside the time.
   const active = photoActive(p);
   e.root.classList.toggle('dim', !active);
-  for (const part of [e.frame, e.img, e.cap, e.ppin, e.root.querySelector('.play')]) if (part) part.classList.toggle('faded', !active);
+  for (const part of [e.frame, e.img, e.cap, e.ppin, e.root.querySelector('.play'), e.root.querySelector('.vtile')]) if (part) part.classList.toggle('faded', !active);
   e.cap.append(sm);
   e.root.querySelectorAll('.cbadge').forEach(b => b.remove());
   const nComments = commentCount(p.id);
@@ -683,19 +679,63 @@ function tap(gest, e) {
   if (S.mode === 'move' && gest.stroke) { selectStroke(gest.stroke.id); return; }
   if (S.mode === 'move') {
     select(gest.photo ? gest.photo.id : null);
-    if (gest.photo && gest.photo.kind === 'video' && !gest.handle) toggleVideo(gest.photo);
+    if (gest.photo && gest.photo.kind === 'video' && !gest.handle) openPlayer(gest.photo);
   }
 }
 
-function toggleVideo(p) {
-  const v = photoEls.get(p.id) && photoEls.get(p.id).img;
-  if (!v) return;
-  if (v.paused) {
-    for (const [, e] of photoEls) if (e.img !== v && e.img.tagName === 'VIDEO') e.img.pause();
-    v.muted = false;
-    v.play().catch(() => { v.muted = true; v.play().catch(() => toast('This phone can’t play that clip.', 3500)); });
-  } else v.pause();
+// ---------------------------------------------------------------------------
+// Video player: one clip at a time, over the board
+
+let playing = null;        // the post being played
+let playerOpenedAt = 0;
+function openPlayer(p) {
+  const v = $('player-video');
+  playing = p;
+  $('player-caption').textContent = p.caption || 'Video';
+  $('player-meta').textContent = `${p.author_name || 'someone'} · ${p.taken_at ? fmtDate(photoDate(p)) : timeAgo(p.created_at)}`;
+  $('player').hidden = false;
+  playerOpenedAt = performance.now();
+  // Needed to grab a still picture from the clip (the storage allows it).
+  v.crossOrigin = 'anonymous';
+  v.poster = p.poster_url || '';
+  v.src = p.url;
+  v.muted = false;
+  v.play().catch(() => { /* the play button on the player still works */ });
 }
+function closePlayer() {
+  const v = $('player-video');
+  v.pause();
+  v.removeAttribute('src'); v.removeAttribute('poster');
+  v.load();                // lets the phone free the memory straight away
+  $('player').hidden = true;
+  playing = null;
+}
+$('player-close').addEventListener('click', closePlayer);
+$('player').addEventListener('click', e => {
+  if (e.target === $('player') && performance.now() - playerOpenedAt > 450) closePlayer();
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('player').hidden) closePlayer(); });
+$('player-video').addEventListener('error', () => {
+  if (playing) toast('This phone can’t play that clip. It may be in a format only some phones support.', 4500);
+});
+// A clip without a still picture gets one from the first moment it plays.
+$('player-video').addEventListener('timeupdate', async () => {
+  const v = $('player-video'), p = playing;
+  if (!p || p.poster_url || p.posterTried || v.currentTime < 0.25 || !v.videoWidth) return;
+  p.posterTried = true;
+  try {
+    const scale = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale);
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8));
+    if (!blob) return;
+    const saved = await api.savePoster(p, blob).catch(() => null);
+    p.poster_url = saved ? saved.poster_url : URL.createObjectURL(blob);   // at least for this visit
+    if (saved) p.poster_path = saved.poster_path;
+    if (photoEls.has(p.id)) fillPhoto(p);
+  } catch { /* keep the dark tile */ }
+});
 
 // ---------------------------------------------------------------------------
 // Drawing
@@ -1562,17 +1602,25 @@ function prepareVideo(file) {
   return new Promise(resolve => {
     const v = document.createElement('video');
     v.muted = true; v.playsInline = true; v.preload = 'auto';
-    let done = false;
+    v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+    // iPhones only draw a frame once the clip plays, so play it silently, out of sight.
+    Object.assign(v.style, { position: 'fixed', left: '-10px', top: '-10px', width: '2px', height: '2px', opacity: '0', pointerEvents: 'none' });
+    document.body.append(v);
+    let done = false, grabbing = false;
     const finish = poster => {
       if (done) return;
       done = true;
+      try { v.pause(); } catch { /* fine */ }
+      const width = v.videoWidth || 1280, height = v.videoHeight || 720;
+      v.removeAttribute('src'); v.load(); v.remove();
       resolve({
         media: { blob: file, contentType, ext, kind: 'video', poster },
-        width: v.videoWidth || 1280, height: v.videoHeight || 720, previewUrl,
+        width, height, previewUrl,
       });
     };
-    v.addEventListener('loadedmetadata', () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 3); });
-    v.addEventListener('seeked', () => {
+    const grab = () => {
+      if (grabbing || done || !v.videoWidth) return;
+      grabbing = true;
       try {
         const scale = Math.min(1, 800 / Math.max(v.videoWidth, v.videoHeight));
         const c = document.createElement('canvas');
@@ -1580,9 +1628,16 @@ function prepareVideo(file) {
         c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
         c.toBlob(b => finish(b), 'image/jpeg', 0.8);
       } catch { finish(null); }
+    };
+    v.addEventListener('loadedmetadata', () => {
+      v.currentTime = Math.min(0.5, (v.duration || 1) / 3);
+      const pr = v.play();
+      if (pr && pr.catch) pr.catch(() => { /* the seek may still give a frame */ });
     });
+    v.addEventListener('seeked', grab);
+    v.addEventListener('timeupdate', () => { if (v.currentTime > 0.1) grab(); });
     v.addEventListener('error', () => finish(null));   // still upload it; some phones can play what this browser can't
-    setTimeout(() => finish(null), 6000);
+    setTimeout(() => finish(null), 8000);
     v.src = previewUrl;
   });
 }
